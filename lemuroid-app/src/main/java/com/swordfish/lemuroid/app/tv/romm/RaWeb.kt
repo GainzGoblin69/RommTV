@@ -121,6 +121,10 @@ object RaWeb {
         val awardedHardcore: Int,
         val earned: String?,
         val order: Int,
+        /** "progression", "win_condition", "missable" or "" (RetroAchievements' achievement types). */
+        val type: String = "",
+        /** When it was first earned (softcore or hardcore, whichever came first), UTC "yyyy-MM-dd HH:mm:ss". */
+        val firstEarned: String? = null,
     )
 
     data class GameProgress(
@@ -254,6 +258,7 @@ object RaWeb {
             items.map {
                 val badge = it.optString("BadgeName")
                 val earned = it.optString("DateEarnedHardcore").ifBlank { it.optString("DateEarned") }.ifBlank { null }
+                val first = listOf(it.optString("DateEarned"), it.optString("DateEarnedHardcore")).filter { d -> d.isNotBlank() && d != "null" }.minOrNull()
                 Achievement(
                     title = it.optString("Title"),
                     description = it.optString("Description"),
@@ -265,6 +270,8 @@ object RaWeb {
                     awardedHardcore = it.optInt("NumAwardedHardcore"),
                     earned = earned,
                     order = it.optInt("DisplayOrder"),
+                    type = (if (it.isNull("type")) "" else it.optString("type")).ifBlank { if (it.isNull("Type")) "" else it.optString("Type") },
+                    firstEarned = first,
                 )
             }.sortedBy { it.order }
         return GameProgress(
@@ -321,6 +328,26 @@ object RaWeb {
                 labels?.let { l -> (0 until l.length()).map { i -> l.getString(i) } }.orEmpty(),
             )
         }
+    }
+
+    /** People you follow and people who follow you on RetroAchievements (usernames, no repeats). */
+    fun friends(key: String): List<String> {
+        fun names(endpoint: String): List<String> =
+            runCatching {
+                val o = JSONObject(get(key, endpoint, "c" to 500))
+                val a = o.optJSONArray("Results") ?: JSONArray()
+                (0 until a.length()).map { a.getJSONObject(it).optString("User") }.filter { it.isNotBlank() }
+            }.getOrDefault(emptyList())
+        return (names("API_GetUsersIFollow") + names("API_GetUsersFollowingMe")).distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+    }
+
+    /** RetroAchievements' UTC times ("2024-05-20 12:34:56" or ISO) as epoch millis, or null. */
+    fun millis(value: String?): Long? {
+        if (value.isNullOrBlank() || value.length < 19) return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                .parse(value.substring(0, 19).replace('T', ' '))!!.time
+        }.getOrNull()
     }
 
     /** "2024-05-20 12:34:56" or "2024-05-20T12:34:56Z" → "May 20, 2024". */

@@ -167,6 +167,10 @@ class GameDetailActivity : ComponentActivity() {
     private var onTv by mutableStateOf(false)
     private var favorite by mutableStateOf(false)
 
+    /** The open contract you're in for this game, if any. */
+    private var contract by mutableStateOf<Contracts.Contract?>(null)
+    private var showContract by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AndroidInjection.inject(this)
         super.onCreate(savedInstanceState)
@@ -204,11 +208,22 @@ class GameDetailActivity : ComponentActivity() {
             cheatsOn = GameCheats.enabled(this@GameDetailActivity, loaded).size
             favorite = loaded.isFavorite
             refreshOnTv()
+            refreshContract(loaded)
             // Achievements earned while playing: have RomM fetch them from RetroAchievements first
             if (RetroAchievementsAccount.load(applicationContext)?.enabled == true && !detail?.achievements.isNullOrEmpty()) {
                 withContext(Dispatchers.IO) { runCatching { client.refreshRetroAchievements() } }
             }
             refreshDetail()
+        }
+    }
+
+    private fun refreshContract(loaded: Game) {
+        val me = RetroAchievementsAccount.load(applicationContext)?.username ?: return
+        val romId = RommSync.romId(loaded) ?: return
+        contract = Contracts.activeFor(this, romId, me)
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@GameDetailActivity) } }
+            contract = Contracts.activeFor(this@GameDetailActivity, romId, me)
         }
     }
 
@@ -605,12 +620,47 @@ class GameDetailActivity : ComponentActivity() {
                             .bringIntoViewResponder(headerResponder),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                 ) {
-                    RommImage(
-                        urls = listOfNotNull(current.coverFrontUrl),
-                        description = "Cover",
-                        modifier = Modifier.width(190.dp).height(254.dp).clip(RoundedCornerShape(10.dp)),
-                    )
+                    val underContract = contract
+                    if (underContract == null) {
+                        RommImage(
+                            urls = listOfNotNull(current.coverFrontUrl),
+                            description = "Cover",
+                            modifier = Modifier.width(190.dp).height(254.dp).clip(RoundedCornerShape(10.dp)),
+                        )
+                    } else {
+                        // Under contract: a gold border and a stamp; select the cover for the contract's details
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ContractStamp()
+                            var coverFocused by remember { mutableStateOf(false) }
+                            Box(
+                                Modifier
+                                    .width(196.dp)
+                                    .height(260.dp)
+                                    .onFocusChanged { coverFocused = it.isFocused }
+                                    .border(if (coverFocused) 5.dp else 3.dp, if (coverFocused) Color.White else Contracts.Gold, RoundedCornerShape(12.dp))
+                                    .padding(3.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .tapClickable { showContract = true },
+                            ) {
+                                RommImage(
+                                    urls = listOfNotNull(current.coverFrontUrl),
+                                    description = "Cover, under contract",
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        contract?.let { c ->
+                            Text(
+                                "UNDER CONTRACT  ·  ${Contracts.versus(c, RetroAchievementsAccount.load(this@GameDetailActivity)?.username)}  ·  " +
+                                    "${Contracts.timeLeft(c)}  ·  Payout: ${c.reward}",
+                                color = Contracts.Gold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                            )
+                        }
                         Text(
                             (info?.platformName ?: "").uppercase(),
                             color = Lime,
@@ -775,6 +825,8 @@ class GameDetailActivity : ComponentActivity() {
         }
 
         if (showSaves && current != null) SavePicker(info?.saves.orEmpty(), info?.states.orEmpty(), info?.id)
+        val shown = contract
+        if (showContract && shown != null) ContractDialog(shown)
         if (showCheats && current != null) {
             CheatPicker(current, onChanged = { cheatsOn = it }, onDismiss = { showCheats = false })
         }
@@ -1229,6 +1281,51 @@ class GameDetailActivity : ComponentActivity() {
             bytes > 0 -> String.format(Locale.US, "%.0f KB", bytes / 1e3)
             else -> ""
         }
+
+    @Composable
+    private fun ContractDialog(c: Contracts.Contract) {
+        val me = remember { RetroAchievementsAccount.load(this@GameDetailActivity)?.username }
+        val key = remember { RaWeb.apiKey(this@GameDetailActivity) }
+        var standings by remember(c) { mutableStateOf<List<Contracts.Standing>?>(null) }
+        var tick by remember { mutableStateOf(0) }
+        LaunchedEffect(c) {
+            if (key == null) return@LaunchedEffect
+            while (true) {
+                standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, c) }.getOrNull() } ?: standings
+                kotlinx.coroutines.delay(30_000)
+            }
+        }
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                tick++
+            }
+        }
+        val close = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { close.requestFocus() } }
+        Dialog(onDismissRequest = { showContract = false }) {
+            Column(
+                Modifier
+                    .width(620.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Ground)
+                    .border(2.dp, Contracts.Gold, RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                androidx.compose.runtime.key(tick) {
+                    ContractDetails(
+                        c,
+                        standings,
+                        me,
+                        note = if (key == null) "Add your RetroAchievements web API key (select your picture on the home screen) to see everyone's progress." else null,
+                    )
+                }
+                TvButton("Close", primary = true, modifier = Modifier.focusRequester(close)) { showContract = false }
+            }
+        }
+    }
 
     companion object {
         private const val EXTRA_GAME_ID = "game_id"

@@ -552,6 +552,63 @@ class RommClient(private val session: RommSession) {
         return true
     }
 
+    // ---- collections (contracts are kept as public collections, so everyone on the server sees them)
+
+    class RommCollection(
+        val id: Int,
+        val name: String,
+        val description: String,
+        val ownerUsername: String,
+        val romIds: List<Int>,
+    )
+
+    /** Your collections and everyone's public ones. */
+    fun collections(): List<RommCollection> {
+        val array = JSONArray(getJson(url("api/collections").build()))
+        return (0 until array.length()).map { array.getJSONObject(it) }.map { c ->
+            val roms = c.optJSONArray("rom_ids")
+            RommCollection(
+                id = c.optInt("id"),
+                name = c.optString("name"),
+                description = c.optString("description"),
+                ownerUsername = c.optString("owner_username"),
+                romIds = (0 until (roms?.length() ?: 0)).map { roms!!.optInt(it) },
+            )
+        }
+    }
+
+    /** Makes a collection and returns its id. Needs the "collections.write" permission. */
+    fun createCollection(
+        name: String,
+        description: String,
+        public: Boolean,
+        romIds: List<Int>,
+    ): Int {
+        val body =
+            MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("name", name)
+                .addFormDataPart("description", description)
+                .build()
+        val request =
+            authed(Request.Builder().url(url("api/collections").addQueryParameter("is_public", public.toString()).build()))
+                .post(body)
+                .build()
+        val id = execute(request).use { JSONObject(it.body!!.string()).getInt("id") }
+        if (romIds.isNotEmpty()) {
+            val add =
+                authed(Request.Builder().url(url("api/collections/$id/roms").build()))
+                    .post(JSONObject().put("rom_ids", JSONArray(romIds)).toString().toRequestBody(JSON))
+                    .build()
+            runCatching { execute(add).close() }
+        }
+        return id
+    }
+
+    fun deleteCollection(id: Int) {
+        execute(authed(Request.Builder().url(url("api/collections/$id").build())).delete().build()).close()
+    }
+
     /** How many netplay rooms are open for a game right now. */
     fun netplayRooms(romId: Int): Int =
         JSONObject(getJson(url("api/netplay/list").addQueryParameter("game_id", romId.toString()).build())).length()
@@ -813,7 +870,7 @@ class RommClient(private val session: RommSession) {
                 "assets.read", "assets.write",
                 "devices.read", "devices.write",
                 "firmware.read",
-                "collections.read",
+                "collections.read", "collections.write",
             )
 
         val http: OkHttpClient by lazy {
