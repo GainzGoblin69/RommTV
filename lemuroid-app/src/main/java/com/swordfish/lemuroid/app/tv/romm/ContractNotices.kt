@@ -62,6 +62,12 @@ object ContractNotices {
         for (c in contracts) {
             if (!c.involves(me)) continue
             val who = c.creator
+            if (c.cancelled) {
+                if (!c.cancelledBy.equals(me, ignoreCase = true)) {
+                    out += Notice("cancelled:${c.collectionId}", c.collectionId, "${c.cancelledBy} cancelled your contract", "${c.game}. They're officially a gay guy now.")
+                }
+                continue
+            }
             if (c.awaitingAnswerFrom(me)) {
                 out +=
                     Notice(

@@ -646,12 +646,6 @@ class RaProfileActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-        LaunchedEffect(confirmCancel) {
-            if (confirmCancel) {
-                kotlinx.coroutines.delay(5_000)
-                confirmCancel = false
-            }
-        }
         // The countdown moves every second
         LaunchedEffect(Unit) {
             while (true) {
@@ -730,34 +724,64 @@ class RaProfileActivity : ComponentActivity() {
                         }
                     }
                     if (c.cancelableBy(user)) {
-                        Chip(
-                            if (confirmCancel) "Press again to cancel it" else "Cancel contract",
-                            danger = confirmCancel,
-                        ) {
-                            if (!confirmCancel) {
-                                confirmCancel = true
-                                return@Chip
-                            }
-                            scope.launch {
-                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(this@RaProfileActivity, c) } }
-                                    .onSuccess { onBack() }
-                                    .onFailure { status = "Couldn't cancel it: ${it.message ?: "no connection"}" }
-                            }
-                        }
+                        Chip("Cancel contract") { confirmCancel = true }
                     }
                     Chip("Back") { onBack() }
                 }
-                if (c.isCreator(user) && !c.cancelableBy(user) && !c.finished) {
-                    Text("Someone has accepted, so this contract is on. It can't be cancelled now.", color = Quiet, fontSize = 13.sp)
-                }
                 if (c.pending && c.isCreator(user)) {
                     Text(
-                        "The clock starts when everyone has answered. You can cancel until someone accepts.",
+                        "The clock starts when everyone has answered.",
                         color = Quiet,
                         fontSize = 13.sp,
                     )
                 }
                 status?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
+            }
+        }
+
+        // Calling it off early
+        if (confirmCancel) {
+            val keep = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { keep.requestFocus() } }
+            androidx.compose.ui.window.Dialog(onDismissRequest = { confirmCancel = false }) {
+                Column(
+                    Modifier
+                        .width(560.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Ground)
+                        .border(2.dp, Color(0xFFC62828), RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("Cancel this contract?", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Are you sure you want to cancel? You will be considered a gay guy.",
+                        color = TextColor,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                    )
+                    Text("Everyone in the contract will see that you called it off.", color = Quiet, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Chip("Keep the contract", gold = true, highlight = true, modifier = Modifier.focusRequester(keep)) { confirmCancel = false }
+                        Chip(if (busy) "Cancelling…" else "Yes, cancel it", danger = true) {
+                            if (busy) return@Chip
+                            busy = true
+                            scope.launch {
+                                val removed = c.isCreator(user) && c.accepted.isEmpty()
+                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(this@RaProfileActivity, c, user) } }
+                                    .onSuccess {
+                                        confirmCancel = false
+                                        if (removed) onBack() else refresh++
+                                    }
+                                    .onFailure {
+                                        confirmCancel = false
+                                        status = "Couldn't cancel it: ${it.message ?: "no connection"}"
+                                    }
+                                busy = false
+                            }
+                        }
+                    }
+                }
             }
         }
     }

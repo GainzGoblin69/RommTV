@@ -76,7 +76,12 @@ object Contracts {
         val reward: String,
         /** Invited players' answers, by lowercase RetroAchievements username. */
         val answers: Map<String, Answer> = emptyMap(),
+        /** Who called it off (anyone in it can, any time), and when. */
+        val cancelledBy: String? = null,
+        val cancelledAt: Long = 0L,
     ) {
+        val cancelled get() = cancelledBy != null
+
         val invited get() = players.filterNot { it.equals(creator, ignoreCase = true) }
 
         fun answerOf(user: String?) = user?.let { answers[it.lowercase()] }
@@ -86,20 +91,20 @@ object Contracts {
         val waitingOn get() = invited.filter { answerOf(it) == null }
 
         /** Still waiting for someone to accept or decline. */
-        val pending get() = waitingOn.isNotEmpty()
+        val pending get() = !cancelled && waitingOn.isNotEmpty()
 
         /** Everyone invited said no. */
-        val declinedByAll get() = !pending && accepted.isEmpty()
+        val declinedByAll get() = !cancelled && waitingOn.isEmpty() && accepted.isEmpty()
 
         /** Everyone answered and at least one accepted: the clock is running (or has run out). */
-        val started get() = !pending && accepted.isNotEmpty()
+        val started get() = waitingOn.isEmpty() && accepted.isNotEmpty()
 
         /** The clock starts with the last answer. */
         val start: Long get() = if (started) invited.mapNotNull { answerOf(it)?.at }.maxOrNull() ?: created else 0L
         val end: Long get() = if (started) start + duration else 0L
 
-        val active get() = started && System.currentTimeMillis() < end
-        val finished get() = started && System.currentTimeMillis() >= end
+        val active get() = !cancelled && started && System.currentTimeMillis() < end
+        val finished get() = !cancelled && started && System.currentTimeMillis() >= end
 
         /** Who's actually competing: the creator and everyone who accepted. */
         val participants get() = listOf(creator) + accepted
@@ -108,8 +113,9 @@ object Contracts {
 
         fun isCreator(user: String?) = user != null && creator.equals(user, ignoreCase = true)
 
-        /** The creator can call it off until someone accepts. */
-        fun cancelableBy(user: String?) = isCreator(user) && accepted.isEmpty()
+        /** Anyone in it can call it off until it's over: the creator any time, the others once they've accepted. */
+        fun cancelableBy(user: String?) =
+            !cancelled && !finished && !declinedByAll && (isCreator(user) || accepted.any { it.equals(user, ignoreCase = true) })
 
         /** You've been invited and haven't answered yet. */
         fun awaitingAnswerFrom(user: String?) = user != null && invited.any { it.equals(user, ignoreCase = true) } && answerOf(user) == null
@@ -136,6 +142,7 @@ object Contracts {
     ): Contract {
         val players = o.getJSONArray("players")
         val created = o.optLong("created", o.optLong("start"))
+        val cancelledBy = o.optString("cancelledBy").ifBlank { null }
         val answers =
             o.optJSONObject("answers")?.let { a ->
                 a.keys().asSequence().associateWith { k -> a.getJSONObject(k).let { Answer(it.getBoolean("accept"), it.getLong("at")) } }
@@ -154,6 +161,8 @@ object Contracts {
             duration = o.optLong("duration", o.optLong("end") - created).coerceAtLeast(HOUR),
             reward = o.optString("reward"),
             answers = answers,
+            cancelledBy = cancelledBy,
+            cancelledAt = o.optLong("cancelledAt"),
         )
     }
 
@@ -192,7 +201,14 @@ object Contracts {
             contracts.forEach { c ->
                 val answers = JSONObject()
                 c.answers.forEach { (k, v) -> answers.put(k, JSONObject().put("accept", v.accept).put("at", v.at)) }
-                array.put(toJson(c).put("id", c.collectionId).put("owner", c.owner).put("answers", answers))
+                array.put(
+                    toJson(c)
+                        .put("id", c.collectionId)
+                        .put("owner", c.owner)
+                        .put("answers", answers)
+                        .put("cancelledBy", c.cancelledBy.orEmpty())
+                        .put("cancelledAt", c.cancelledAt),
+                )
             }
             cacheFile(context).writeText(array.toString())
         }
@@ -218,6 +234,8 @@ object Contracts {
         val contracts =
             base.map { c ->
                 val answers = mutableMapOf<String, Answer>()
+                var cancelledBy: String? = null
+                var cancelledAt = 0L
                 // Notes come newest first, so someone's latest answer wins
                 notesByRom[c.romId].orEmpty().forEach { note ->
                     val at = note.content.indexOf(MARKER)
@@ -225,18 +243,29 @@ object Contracts {
                     val o = runCatching { JSONObject(note.content.substring(at + MARKER.length).trim()) }.getOrNull() ?: return@forEach
                     if (o.optInt("contract") != c.collectionId) return@forEach
                     val user = o.optString("user").lowercase()
+                    if (o.optString("answer") == "cancel") {
+                        // The earliest call-off by someone in it counts
+                        val time = noteTime(note.createdAt) ?: return@forEach
+                        val name = c.players.firstOrNull { it.equals(user, ignoreCase = true) } ?: return@forEach
+                        if (cancelledBy == null || time < cancelledAt) {
+                            cancelledBy = name
+                            cancelledAt = time
+                        }
+                        return@forEach
+                    }
                     if (user.isBlank() || user in answers) return@forEach
                     if (c.invited.none { it.equals(user, ignoreCase = true) }) return@forEach
                     val time = noteTime(note.createdAt) ?: return@forEach
                     answers[user] = Answer(o.optString("answer") == "accept", time)
                 }
-                c.copy(answers = answers)
+                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt)
             }
         saveCache(context, contracts)
         val cutoff = System.currentTimeMillis() - FINISHED_SHOWN_DAYS * DAY
         return contracts
             .filter { c ->
                 when {
+                    c.cancelled -> c.cancelledAt > cutoff
                     c.started -> c.end > cutoff
                     c.declinedByAll -> c.created > cutoff
                     else -> true
@@ -349,11 +378,28 @@ object Contracts {
         )
     }
 
+    /**
+     * Calls a contract off. Before anyone has accepted, the creator's cancel just removes it; otherwise it's
+     * marked cancelled (a public note on the game, like answers) so everyone sees who called it off. Blocking.
+     */
     fun cancel(
         context: Context,
         contract: Contract,
+        user: String,
     ) {
-        RommClient(RommSession(context)).deleteCollection(contract.collectionId)
+        val client = RommClient(RommSession(context))
+        if (contract.isCreator(user) && contract.accepted.isEmpty()) {
+            client.deleteCollection(contract.collectionId)
+            return
+        }
+        val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", "cancel")
+        client.createRomNote(
+            contract.romId,
+            title = "$user cancelled a contract",
+            content = "Cancelled the RomM TV contract from ${contract.creator} early (payout was: ${contract.reward}).\n\n" + MARKER + data.toString(),
+            public = true,
+            tags = listOf(TAG),
+        )
     }
 
     /** "6 hours", "3 days", "2 weeks", "6 months", "1 year". */
@@ -419,6 +465,7 @@ object Contracts {
 
     /** "2h 14m left", "3 days left", or "Ended Dec 9, 8:00 PM". */
     fun timeLeft(contract: Contract): String {
+        if (contract.cancelled) return "Cancelled by ${contract.cancelledBy}"
         if (contract.declinedByAll) return "Declined"
         if (contract.pending) return "Starts when everyone accepts"
         val left = contract.end - System.currentTimeMillis()
@@ -498,6 +545,7 @@ fun ContractDetails(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             when {
+                contract.cancelled -> "CONTRACT CANCELLED"
                 contract.active -> "UNDER CONTRACT"
                 contract.pending -> "WAITING FOR ANSWERS"
                 contract.declinedByAll -> "CONTRACT DECLINED"
@@ -613,7 +661,7 @@ fun ContractDetails(
                         }
                     }
                 }
-                if (!contract.active && leader != null) {
+                if (contract.finished && leader != null) {
                     Text(
                         "${if (leader.user.equals(me, ignoreCase = true)) "You win" else "${leader.user} wins"}: ${contract.reward.ifBlank { "bragging rights" }}",
                         color = Contracts.Gold,
