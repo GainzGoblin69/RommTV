@@ -112,13 +112,17 @@ class RaProfileActivity : ComponentActivity() {
             }
         }
         var creating by remember { mutableStateOf(false) }
+        // Someone else's profile (a friend), and who a new contract starts with
+        var viewing by remember { mutableStateOf<String?>(null) }
+        var challenge by remember { mutableStateOf<String?>(null) }
         // Coming back to the profile from a contract page lands on the Contracts tab
         var profileTab by remember { mutableStateOf(if (wanted > 0) 3 else 0) }
-        BackHandler(enabled = gameId != null || contract != null || creating) {
+        BackHandler(enabled = gameId != null || contract != null || creating || viewing != null) {
             when {
                 creating -> creating = false
                 contract != null -> contract = null
-                else -> gameId = null
+                gameId != null -> gameId = null
+                else -> viewing = null
             }
         }
         Box(Modifier.fillMaxSize().background(Ground)) {
@@ -126,22 +130,43 @@ class RaProfileActivity : ComponentActivity() {
             when {
                 k == null -> KeySetup(user) { key = it }
                 creating ->
-                    CreateContractScreen(k, user) { made ->
+                    CreateContractScreen(k, user, challenge) { made ->
                         creating = false
+                        challenge = null
+                        viewing = null
                         profileTab = 3
                         if (made != null) contract = made
                     }
                 contract != null -> ContractScreen(k, user, contract!!) { contract = null }
-                gameId != null -> GameScreen(k, user, gameId!!)
+                gameId != null -> GameScreen(k, viewing ?: user, gameId!!)
+                viewing != null ->
+                    androidx.compose.runtime.key(viewing) {
+                        ProfileScreen(
+                            k,
+                            viewing!!,
+                            me = user,
+                            initialTab = 0,
+                            onTab = {},
+                            onKeyRejected = { key = null },
+                            onCreateContract = {
+                                challenge = viewing
+                                creating = true
+                            },
+                            onContract = { contract = it },
+                            onFriend = { viewing = it },
+                        ) { gameId = it }
+                    }
                 else ->
                     ProfileScreen(
                         k,
                         user,
+                        me = user,
                         initialTab = profileTab,
                         onTab = { profileTab = it },
                         onKeyRejected = { key = null },
                         onCreateContract = { creating = true },
                         onContract = { contract = it },
+                        onFriend = { viewing = it },
                     ) { gameId = it }
             }
         }
@@ -218,13 +243,17 @@ class RaProfileActivity : ComponentActivity() {
     private fun ProfileScreen(
         key: String,
         user: String,
+        me: String,
         initialTab: Int,
         onTab: (Int) -> Unit,
         onKeyRejected: () -> Unit,
         onCreateContract: () -> Unit,
         onContract: (Contracts.Contract) -> Unit,
+        onFriend: (String) -> Unit,
         onGame: (Int) -> Unit,
     ) {
+        val own = user.equals(me, ignoreCase = true)
+        var friends by remember { mutableStateOf<List<RaWeb.Friend>?>(null) }
         var data by remember { mutableStateOf<ProfileData?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
         var tab by remember { mutableStateOf(initialTab) }
@@ -236,7 +265,7 @@ class RaProfileActivity : ComponentActivity() {
         // Contracts: refreshed every minute while the tab is open, so the bars move
         LaunchedEffect(tab) {
             onTab(tab)
-            if (tab != 3) return@LaunchedEffect
+            if (tab != 3 || !own) return@LaunchedEffect
             // So contract requests and answers can reach you as notifications
             if (!ContractNotices.canNotify(this@RaProfileActivity)) {
                 runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
@@ -280,6 +309,7 @@ class RaProfileActivity : ComponentActivity() {
         LaunchedEffect(tab) {
             if (tab == 1 && unlocks == null) unlocks = withContext(Dispatchers.IO) { runCatching { RaWeb.recentUnlocks(key, user) }.getOrDefault(emptyList()) }
             if (tab == 2 && awards == null) awards = withContext(Dispatchers.IO) { runCatching { RaWeb.awards(key, user) }.getOrNull() }
+            if (tab == 4 && friends == null) friends = withContext(Dispatchers.IO) { runCatching { RaWeb.friendList(key) }.getOrDefault(emptyList()) }
         }
         LaunchedEffect(data != null) { if (data != null) runCatching { firstTab.requestFocus() } }
 
@@ -346,13 +376,20 @@ class RaProfileActivity : ComponentActivity() {
                 }
             }
             item {
-                Tabs(listOf("Recently played", "Recent unlocks", "Awards", "Contracts"), tab, firstTab, toTop, goldIndex = 3) { tab = it }
+                if (own) {
+                    Tabs(listOf("Recently played", "Recent unlocks", "Awards", "Contracts", "Friends"), tab, firstTab, toTop, goldIndex = 3) { tab = it }
+                } else {
+                    Tabs(listOf("Recently played", "Recent unlocks", "Awards", "Challenge to a contract"), tab, firstTab, toTop, goldIndex = 3) {
+                        if (it == 3) onCreateContract() else tab = it
+                    }
+                }
             }
             when (tab) {
                 0 -> playedRows(d.played, onGame)
                 1 -> unlockRows(unlocks, onGame)
                 2 -> awardRows(awards, onGame)
-                else -> contractRows(contracts, standings, contractsNote, user, onCreateContract, onContract)
+                3 -> if (own) contractRows(contracts, standings, contractsNote, user, onCreateContract, onContract)
+                else -> friendRows(friends, onFriend)
             }
         }
     }
@@ -438,6 +475,39 @@ class RaProfileActivity : ComponentActivity() {
                     Text("${a.kind} · ${RaWeb.prettyDate(a.date)}", color = Lime, fontSize = 13.sp)
                 }
             }
+        }
+    }
+
+    // ---- friends (people you follow on RetroAchievements, and people who follow you)
+
+    private fun LazyListScope.friendRows(
+        friends: List<RaWeb.Friend>?,
+        onFriend: (String) -> Unit,
+    ) {
+        when {
+            friends == null -> item { Note("Loading your friends…") }
+            friends.isEmpty() -> item { Note("No friends yet. Follow people on retroachievements.org and they show up here.") }
+            else ->
+                items(friends, key = { "f" + it.user }) { f ->
+                    Entry(onClick = { onFriend(f.user) }) {
+                        AsyncImage(f.picUrl, null, Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(f.user, color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("${f.points} hardcore · ${f.softcorePoints} softcore points", color = Quiet, fontSize = 13.sp)
+                            Text(
+                                when {
+                                    f.iFollow && f.followsMe -> "Friends: you follow each other"
+                                    f.iFollow -> "You follow them"
+                                    else -> "Follows you"
+                                },
+                                color = if (f.iFollow && f.followsMe) Lime else Quiet,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Text("Profile ›", color = Quiet, fontSize = 14.sp)
+                    }
+                }
         }
     }
 
@@ -702,10 +772,11 @@ class RaProfileActivity : ComponentActivity() {
     private fun CreateContractScreen(
         key: String,
         user: String,
+        preselect: String?,
         onDone: (Contracts.Contract?) -> Unit,
     ) {
         var step by remember { mutableStateOf(0) }
-        val people = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        val people = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { preselect?.let { add(it) } } }
         var friends by remember { mutableStateOf<List<String>?>(null) }
         var typedName by remember { mutableStateOf("") }
         var query by remember { mutableStateOf("") }
@@ -764,7 +835,7 @@ class RaProfileActivity : ComponentActivity() {
             }
 
         LaunchedEffect(Unit) {
-            friends = withContext(Dispatchers.IO) { runCatching { RaWeb.friends(key) }.getOrDefault(emptyList()) }
+            friends = withContext(Dispatchers.IO) { runCatching { RaWeb.friendList(key).map { it.user } }.getOrDefault(emptyList()) }
                 .filterNot { it.equals(user, ignoreCase = true) }
         }
         LaunchedEffect(step) {
