@@ -78,6 +78,8 @@ class MainTVActivity : BaseTVActivity(), BusyActivity {
                 LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
                 // Upload any saves that couldn't reach RomM last time
                 com.swordfish.lemuroid.app.tv.romm.RommSyncRetryWork.enqueueIfPending(applicationContext)
+                // About every hour: contract requests, answers and results as notifications
+                com.swordfish.lemuroid.app.tv.romm.ContractNotices.schedule(applicationContext)
             }
         }
         if (!session.isSignedIn) {
