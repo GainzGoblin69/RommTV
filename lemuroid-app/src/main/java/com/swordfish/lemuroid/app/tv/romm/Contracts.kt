@@ -255,6 +255,42 @@ object Contracts {
             c.romId == romId && c.active && c.participants.any { it.equals(me, ignoreCase = true) }
         }
 
+    /** The contract you're in for this game that's running or waiting for answers, if any (from the last fetch). */
+    fun forGame(
+        context: Context,
+        romId: Int,
+        me: String?,
+    ): Contract? =
+        cached(context)
+            .filter { c -> c.romId == romId && c.involves(me) && c.answerOf(me)?.accept != false }
+            .filter { c -> c.active || c.pending }
+            .sortedBy { if (it.active) 0 else 1 }
+            .firstOrNull()
+
+    /**
+     * Everyone must start fresh: a contract can't be made (or accepted) while someone already has achievements in the
+     * game, or the one halfway through would be racing someone just starting. Returns who has how many. Blocking.
+     */
+    fun priorProgress(
+        key: String,
+        raGameId: Int,
+        users: List<String>,
+    ): Map<String, Int> =
+        users.distinctBy { it.lowercase() }.associateWith { u -> RaWeb.game(key, u, raGameId).earned }.filterValues { it > 0 }
+
+    fun priorProgressMessage(
+        game: String,
+        found: Map<String, Int>,
+        me: String?,
+    ): String {
+        val who =
+            found.entries.joinToString(", ") { (u, n) ->
+                (if (u.equals(me, ignoreCase = true)) "you have" else "$u has") + " $n achievement${if (n == 1) "" else "s"}"
+            }
+        return "Everyone has to start $game fresh, but $who in it already. Pick a game nobody has played yet, or reset " +
+            "that game's progress on retroachievements.org (on the game's page, under your progress) and try again."
+    }
+
     class CreateException(message: String, val needsSignIn: Boolean = false) : Exception(message)
 
     /** Saves a new contract on the RomM server. The clock starts once everyone invited has answered. Blocking. */
@@ -418,7 +454,10 @@ object Contracts {
 
 /** The gold "CONTRACTED" stamp shown above a contracted game's cover. */
 @Composable
-fun ContractStamp(modifier: Modifier = Modifier) {
+fun ContractStamp(
+    modifier: Modifier = Modifier,
+    text: String = "CONTRACTED",
+) {
     Box(
         modifier
             .rotate(-4f)
@@ -426,7 +465,7 @@ fun ContractStamp(modifier: Modifier = Modifier) {
             .background(Contracts.GoldInk.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
-        Text("CONTRACTED", color = Contracts.Gold, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        Text(text, color = Contracts.Gold, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
     }
 }
 
