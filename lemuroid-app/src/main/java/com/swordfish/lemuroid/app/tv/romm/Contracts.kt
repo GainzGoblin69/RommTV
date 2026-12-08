@@ -79,8 +79,24 @@ object Contracts {
         /** Who called it off (anyone in it can, any time), and when. */
         val cancelledBy: String? = null,
         val cancelledAt: Long = 0L,
+        /** Who marked the payout as paid, and when. */
+        val paidBy: String? = null,
+        val paidAt: Long = 0L,
     ) {
         val cancelled get() = cancelledBy != null
+        val paid get() = paidBy != null
+
+        /** Ended more than two weeks ago (shown under Past contracts). */
+        val past: Boolean
+            get() {
+                val cutoff = System.currentTimeMillis() - FINISHED_SHOWN_DAYS * DAY
+                return when {
+                    cancelled -> cancelledAt < cutoff
+                    started -> end < cutoff
+                    declinedByAll -> created < cutoff
+                    else -> false
+                }
+            }
 
         val invited get() = players.filterNot { it.equals(creator, ignoreCase = true) }
 
@@ -143,6 +159,7 @@ object Contracts {
         val players = o.getJSONArray("players")
         val created = o.optLong("created", o.optLong("start"))
         val cancelledBy = o.optString("cancelledBy").ifBlank { null }
+        val paidBy = o.optString("paidBy").ifBlank { null }
         val answers =
             o.optJSONObject("answers")?.let { a ->
                 a.keys().asSequence().associateWith { k -> a.getJSONObject(k).let { Answer(it.getBoolean("accept"), it.getLong("at")) } }
@@ -163,6 +180,8 @@ object Contracts {
             answers = answers,
             cancelledBy = cancelledBy,
             cancelledAt = o.optLong("cancelledAt"),
+            paidBy = paidBy,
+            paidAt = o.optLong("paidAt"),
         )
     }
 
@@ -207,7 +226,9 @@ object Contracts {
                         .put("owner", c.owner)
                         .put("answers", answers)
                         .put("cancelledBy", c.cancelledBy.orEmpty())
-                        .put("cancelledAt", c.cancelledAt),
+                        .put("cancelledAt", c.cancelledAt)
+                        .put("paidBy", c.paidBy.orEmpty())
+                        .put("paidAt", c.paidAt),
                 )
             }
             cacheFile(context).writeText(array.toString())
@@ -222,7 +243,7 @@ object Contracts {
         return RaWeb.millis("${m.groupValues[1]} ${m.groupValues[2]}")
     }
 
-    /** Open contracts, invitations, and ones that ended recently. Blocking. */
+    /** Every contract on the server (use [Contract.past] to split off old ones). Blocking. */
     fun fetch(context: Context): List<Contract> {
         val client = RommClient(RommSession(context))
         val base = client.collections().mapNotNull { c -> parse(c.id, c.ownerUsername, c.description) }
@@ -236,6 +257,8 @@ object Contracts {
                 val answers = mutableMapOf<String, Answer>()
                 var cancelledBy: String? = null
                 var cancelledAt = 0L
+                var paidBy: String? = null
+                var paidAt = 0L
                 // Notes come newest first, so someone's latest answer wins
                 notesByRom[c.romId].orEmpty().forEach { note ->
                     val at = note.content.indexOf(MARKER)
@@ -243,6 +266,15 @@ object Contracts {
                     val o = runCatching { JSONObject(note.content.substring(at + MARKER.length).trim()) }.getOrNull() ?: return@forEach
                     if (o.optInt("contract") != c.collectionId) return@forEach
                     val user = o.optString("user").lowercase()
+                    if (o.optString("answer") == "paid") {
+                        val time = noteTime(note.createdAt) ?: return@forEach
+                        val name = c.players.firstOrNull { it.equals(user, ignoreCase = true) } ?: return@forEach
+                        if (paidBy == null || time < paidAt) {
+                            paidBy = name
+                            paidAt = time
+                        }
+                        return@forEach
+                    }
                     if (o.optString("answer") == "cancel") {
                         // The earliest call-off by someone in it counts
                         val time = noteTime(note.createdAt) ?: return@forEach
@@ -258,19 +290,10 @@ object Contracts {
                     val time = noteTime(note.createdAt) ?: return@forEach
                     answers[user] = Answer(o.optString("answer") == "accept", time)
                 }
-                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt)
+                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt)
             }
         saveCache(context, contracts)
-        val cutoff = System.currentTimeMillis() - FINISHED_SHOWN_DAYS * DAY
         return contracts
-            .filter { c ->
-                when {
-                    c.cancelled -> c.cancelledAt > cutoff
-                    c.started -> c.end > cutoff
-                    c.declinedByAll -> c.created > cutoff
-                    else -> true
-                }
-            }
             .sortedWith(compareBy<Contract> { if (it.active) 0 else if (it.pending) 1 else 2 }.thenByDescending { it.created })
     }
 
@@ -420,6 +443,22 @@ object Contracts {
     }
 
     /** "6 hours", "3 days", "2 weeks", "6 months", "1 year". */
+    /** Marks a finished contract's payout as paid; it can't be sent as a receipt after that. Blocking. */
+    fun markPaid(
+        context: Context,
+        contract: Contract,
+        user: String,
+    ) {
+        val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", "paid")
+        RommClient(RommSession(context)).createRomNote(
+            contract.romId,
+            title = "Contract payout paid",
+            content = "$user marked the payout (${contract.reward}) of the RomM TV contract from ${contract.creator} as paid.\n\n" + MARKER + data.toString(),
+            public = true,
+            tags = listOf(TAG),
+        )
+    }
+
     fun durationName(millis: Long): String {
         fun plural(
             n: Long,
@@ -707,6 +746,14 @@ fun ContractDetails(
                             Text(s.presence, color = RommSignInActivity.Lime, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (contract.paid) {
+                    Text(
+                        "PAID  ·  marked by ${if (contract.paidBy.equals(me, ignoreCase = true)) "you" else contract.paidBy} on ${Contracts.dateTime(contract.paidAt)}",
+                        color = RommSignInActivity.Lime,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
                 if (contract.finished && leader != null) {
                     Text(

@@ -51,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.composed
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -115,10 +117,12 @@ class RaProfileActivity : ComponentActivity() {
         // Someone else's profile (a friend), and who a new contract starts with
         var viewing by remember { mutableStateOf<String?>(null) }
         var challenge by remember { mutableStateOf<String?>(null) }
+        var receipt by remember { mutableStateOf(false) }
         // Coming back to the profile from a contract page lands on the Contracts tab
         var profileTab by remember { mutableStateOf(if (wanted > 0) 3 else 0) }
-        BackHandler(enabled = gameId != null || contract != null || creating || viewing != null) {
+        BackHandler(enabled = gameId != null || contract != null || creating || viewing != null || receipt) {
             when {
+                receipt -> receipt = false
                 creating -> creating = false
                 contract != null -> contract = null
                 gameId != null -> gameId = null
@@ -137,6 +141,7 @@ class RaProfileActivity : ComponentActivity() {
                         profileTab = 3
                         if (made != null) contract = made
                     }
+                receipt -> ReceiptScreen(k, user) { receipt = false }
                 contract != null -> ContractScreen(k, user, contract!!) { contract = null }
                 gameId != null -> GameScreen(k, viewing ?: user, gameId!!)
                 viewing != null ->
@@ -167,6 +172,7 @@ class RaProfileActivity : ComponentActivity() {
                         onCreateContract = { creating = true },
                         onContract = { contract = it },
                         onFriend = { viewing = it },
+                        onReceipt = { receipt = true },
                     ) { gameId = it }
             }
         }
@@ -250,6 +256,7 @@ class RaProfileActivity : ComponentActivity() {
         onCreateContract: () -> Unit,
         onContract: (Contracts.Contract) -> Unit,
         onFriend: (String) -> Unit,
+        onReceipt: () -> Unit = {},
         onGame: (Int) -> Unit,
     ) {
         val own = user.equals(me, ignoreCase = true)
@@ -260,6 +267,7 @@ class RaProfileActivity : ComponentActivity() {
         var contracts by remember { mutableStateOf<List<Contracts.Contract>?>(null) }
         var contractsNote by remember { mutableStateOf<String?>(null) }
         var standings by remember { mutableStateOf<Map<Int, List<Contracts.Standing>>>(emptyMap()) }
+        var showPast by remember { mutableStateOf(false) }
         val askNotifications =
             androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
         // Contracts: refreshed every minute while the tab is open, so the bars move
@@ -283,7 +291,7 @@ class RaProfileActivity : ComponentActivity() {
                 val list = contracts.orEmpty()
                 standings =
                     withContext(Dispatchers.IO) {
-                        list.filter { it.started }.associate { c -> c.collectionId to runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()) }
+                        list.filter { it.started && !it.past }.associate { c -> c.collectionId to runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()) }
                     }
                 kotlinx.coroutines.delay(60_000)
             }
@@ -389,7 +397,20 @@ class RaProfileActivity : ComponentActivity() {
                 0 -> playedRows(d.played, onGame)
                 1 -> unlockRows(unlocks, onGame)
                 2 -> awardRows(awards, onGame)
-                3 -> if (own) contractRows(contracts, standings, contractsNote, user, onCreateContract, onContract)
+                3 ->
+                    if (own) {
+                        contractRows(
+                            contracts,
+                            standings,
+                            contractsNote,
+                            user,
+                            showPast,
+                            { showPast = !showPast },
+                            onCreateContract,
+                            onReceipt,
+                            onContract,
+                        )
+                    }
                 else -> friendRows(friends, onFriend)
             }
         }
@@ -525,31 +546,42 @@ class RaProfileActivity : ComponentActivity() {
         standings: Map<Int, List<Contracts.Standing>>,
         note: String?,
         user: String,
+        showPast: Boolean,
+        onTogglePast: () -> Unit,
         onCreate: () -> Unit,
+        onReceipt: () -> Unit,
         onContract: (Contracts.Contract) -> Unit,
     ) {
+        val past = contracts.orEmpty().filter { it.past && it.involves(user) }
         item {
-            Row(Modifier.padding(horizontal = 48.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 48.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Chip("+ Create contract", gold = true, highlight = true) { onCreate() }
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    "Challenge friends: who gets furthest in a game before time runs out wins the payout.",
-                    color = Quiet,
-                    fontSize = 13.sp,
-                )
+                Chip("Send receipt", gold = true) { onReceipt() }
+                Chip(if (showPast) "Hide past contracts" else "Past contracts (${past.size})", highlight = showPast) { onTogglePast() }
             }
+        }
+        item {
+            Note("Challenge friends: who gets furthest in a game before time runs out wins the payout. When it's over, send the loser a receipt.")
         }
         note?.let { item { Note(it) } }
         when {
             contracts == null -> item { Note("Loading contracts…") }
-            contracts.isEmpty() -> item { Note("No open contracts. Create one to challenge your friends.") }
             else -> {
-                val mine = contracts.filter { it.involves(user) }
-                val others = contracts.filterNot { it.involves(user) }
+                val current = contracts.filterNot { it.past }
+                val mine = current.filter { it.involves(user) }
+                val others = current.filterNot { it.involves(user) }
+                if (current.isEmpty()) item { Note("No open contracts. Create one to challenge your friends.") }
                 items(mine, key = { "c" + it.collectionId }) { c -> ContractEntry(c, standings[c.collectionId], user) { onContract(c) } }
                 if (others.isNotEmpty()) {
                     item { Note("Other contracts on your server") }
                     items(others, key = { "o" + it.collectionId }) { c -> ContractEntry(c, standings[c.collectionId], user) { onContract(c) } }
+                }
+                if (showPast) {
+                    item { Note("PAST CONTRACTS") }
+                    if (past.isEmpty()) item { Note("No past contracts yet.") }
+                    items(past.sortedByDescending { maxOf(it.end, it.cancelledAt, it.created) }, key = { "p" + it.collectionId }) { c ->
+                        ContractEntry(c, standings[c.collectionId], user) { onContract(c) }
+                    }
                 }
             }
         }
@@ -730,6 +762,18 @@ class RaProfileActivity : ComponentActivity() {
                             }
                         }
                     }
+                    if (c.finished && !c.paid && c.participants.any { it.equals(user, ignoreCase = true) }) {
+                        Chip(if (busy) "Saving…" else "Mark as paid") {
+                            if (busy) return@Chip
+                            busy = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) { runCatching { Contracts.markPaid(this@RaProfileActivity, c, user) } }
+                                    .onSuccess { refresh++ }
+                                    .onFailure { status = "Couldn't mark it paid: ${it.message ?: "no connection"}" }
+                                busy = false
+                            }
+                        }
+                    }
                     if (c.cancelableBy(user)) {
                         Chip("Cancel contract") { confirmCancel = true }
                     }
@@ -792,6 +836,215 @@ class RaProfileActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ---- receipts for finished contracts
+
+    @Composable
+    private fun ReceiptScreen(
+        key: String,
+        user: String,
+        onBack: () -> Unit,
+    ) {
+        var candidates by remember { mutableStateOf<List<ContractReceipt.Line>?>(null) }
+        val chosen = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+        var picture by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var savedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+        var status by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        var reload by remember { mutableStateOf(0) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val first = remember { FocusRequester() }
+
+        LaunchedEffect(reload) {
+            candidates = null
+            candidates =
+                withContext(Dispatchers.IO) {
+                    val all = runCatching { Contracts.fetch(this@RaProfileActivity) }.getOrElse { Contracts.cached(this@RaProfileActivity) }
+                    // Finished, not paid yet, and you were in it
+                    all.filter { c -> c.finished && !c.paid && c.participants.any { it.equals(user, ignoreCase = true) } }
+                        .sortedByDescending { it.end }
+                        .map { c -> ContractReceipt.Line(c, runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList())) }
+                }
+            kotlinx.coroutines.delay(100)
+            runCatching { first.requestFocus() }
+        }
+
+        val shown = picture
+        if (shown != null) {
+            // ---- the receipt, with what you can do with it
+            val lines = candidates.orEmpty().filter { it.contract.collectionId in chosen }
+            val losers = lines.flatMap { it.losers }.distinctBy { it.lowercase() }
+            LaunchedEffect(shown) { runCatching { first.requestFocus() } }
+            Row(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                Box(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.Image(
+                        bitmap = shown.asImageBitmap(),
+                        contentDescription = "Contract receipt",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = ContentScale.FillWidth,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Your receipt", color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${lines.size} contract${if (lines.size == 1) "" else "s"}, billed to ${losers.joinToString(", ").ifBlank { "nobody" }}.",
+                        color = Quiet,
+                        fontSize = 15.sp,
+                    )
+                    val canShare = remember { ContractReceipt.canShare(this@RaProfileActivity) }
+                    val canSave = remember { ContractReceipt.canSave(this@RaProfileActivity) }
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (canShare) {
+                            Chip("Send to ${losers.firstOrNull() ?: "loser"}", gold = true, highlight = true, modifier = Modifier.focusRequester(first)) {
+                                scope.launch {
+                                    val uri =
+                                        savedUri ?: withContext(Dispatchers.IO) {
+                                            runCatching { ContractReceipt.save(this@RaProfileActivity, shown, ContractReceipt.number(lines)) }.getOrNull()
+                                        }
+                                    if (uri == null) {
+                                        status = "Couldn't save the picture to send it."
+                                    } else {
+                                        savedUri = uri
+                                        runCatching { ContractReceipt.share(this@RaProfileActivity, uri, losers) }
+                                            .onFailure { status = "Couldn't open sharing: ${it.message}" }
+                                    }
+                                }
+                            }
+                        }
+                        if (canSave) {
+                            Chip(if (savedUri != null) "Saved ✓" else "Save image", modifier = if (canShare) Modifier else Modifier.focusRequester(first)) {
+                                if (savedUri != null) return@Chip
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { ContractReceipt.save(this@RaProfileActivity, shown, ContractReceipt.number(lines)) }
+                                    }.onSuccess {
+                                        savedUri = it
+                                        status = "Saved to your pictures, in the RomM TV album."
+                                    }.onFailure { status = "Couldn't save it: ${it.message}" }
+                                }
+                            }
+                        }
+                        Chip(
+                            if (busy) "Saving…" else "Mark as paid",
+                            modifier = if (!canShare && !canSave) Modifier.focusRequester(first) else Modifier,
+                        ) {
+                            if (busy) return@Chip
+                            busy = true
+                            scope.launch {
+                                val result =
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { lines.forEach { Contracts.markPaid(this@RaProfileActivity, it.contract, user) } }
+                                    }
+                                busy = false
+                                result.onSuccess {
+                                    picture = null
+                                    savedUri = null
+                                    chosen.clear()
+                                    status = "Marked as paid. Those contracts won't show up for receipts anymore."
+                                    reload++
+                                }.onFailure { status = "Couldn't mark it paid: ${it.message ?: "no connection"}" }
+                            }
+                        }
+                        Chip("Back") {
+                            picture = null
+                            savedUri = null
+                        }
+                    }
+                    if (!canSave) {
+                        Note("Saving and sending the picture works on phones and handhelds. On the TV you can show it off, or mark it paid.")
+                    }
+                    status?.let { Text(it, color = Lime, fontSize = 14.sp) }
+                }
+            }
+            return
+        }
+
+        // ---- choosing contracts
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 48.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Text("SEND A RECEIPT", color = Contracts.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Which contracts are owed?", color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Finished contracts that haven't been paid. Pick one or more and RomM TV makes an official receipt to send the loser.",
+                    color = Quiet,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                status?.let { Text(it, color = Lime, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Chip(
+                        if (busy) "Making it…" else "Make receipt (${chosen.size})",
+                        gold = true,
+                        highlight = chosen.isNotEmpty(),
+                        modifier = Modifier.focusRequester(first),
+                    ) {
+                        val lines = candidates.orEmpty().filter { it.contract.collectionId in chosen }
+                        if (lines.isEmpty()) {
+                            status = "Pick at least one contract."
+                            return@Chip
+                        }
+                        busy = true
+                        scope.launch {
+                            picture = withContext(Dispatchers.Default) { runCatching { ContractReceipt.render(lines, user) }.getOrNull() }
+                            busy = false
+                            if (picture == null) status = "Couldn't make the receipt."
+                        }
+                    }
+                    Chip("Back") { onBack() }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            val list = candidates
+            when {
+                list == null -> item { Note("Loading finished contracts…") }
+                list.isEmpty() -> item { Note("Nothing is owed: no finished contracts waiting to be paid.") }
+                else -> {
+                    val recent = list.filterNot { it.contract.past }
+                    val past = list.filter { it.contract.past }
+                    fun LazyListScope.section(
+                        title: String,
+                        rows: List<ContractReceipt.Line>,
+                    ) {
+                        if (rows.isEmpty()) return
+                        item { Note(title) }
+                        items(rows, key = { "r" + it.contract.collectionId }) { line ->
+                            val c = line.contract
+                            val on = c.collectionId in chosen
+                            Entry(onClick = { if (on) chosen.remove(c.collectionId) else chosen.add(c.collectionId) }) {
+                                ContractCover(c.cover, Modifier.width(54.dp).height(72.dp))
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(c.game, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Ended ${Contracts.dateTime(c.end)}  ·  ${Contracts.versus(c, user)}", color = Quiet, fontSize = 13.sp)
+                                    val winner = line.winner
+                                    Text(
+                                        when {
+                                            winner == null -> "No winner (nobody scored)"
+                                            winner.equals(user, ignoreCase = true) -> "You won  ·  ${line.losers.joinToString(", ")} owes: ${c.reward}"
+                                            else -> "$winner won  ·  owed: ${c.reward}"
+                                        },
+                                        color = Contracts.Gold,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Text(if (on) "✓ On receipt" else "Add", color = if (on) Contracts.Gold else Quiet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    section("RECENT", recent)
+                    section("PAST CONTRACTS", past)
                 }
             }
         }
