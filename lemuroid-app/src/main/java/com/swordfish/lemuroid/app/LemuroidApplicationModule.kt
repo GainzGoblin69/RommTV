@@ -109,6 +109,10 @@ abstract class LemuroidApplicationModule {
 
     @PerActivity
     @ContributesAndroidInjector
+    abstract fun raProfileActivity(): com.swordfish.lemuroid.app.tv.romm.RaProfileActivity
+
+    @PerActivity
+    @ContributesAndroidInjector
     abstract fun gameActivity(): GameActivity
 
     @ContributesAndroidInjector
