@@ -99,10 +99,21 @@ class RaProfileActivity : ComponentActivity() {
     private fun Root(user: String) {
         var key by remember { mutableStateOf(RaWeb.apiKey(this)) }
         var gameId by remember { mutableStateOf<Int?>(null) }
-        var contract by remember { mutableStateOf<Contracts.Contract?>(null) }
+        // Opened from a contract notice: straight to that contract
+        val wanted = remember { intent.getIntExtra(ContractNotices.EXTRA_CONTRACT, -1) }
+        var contract by remember {
+            mutableStateOf(if (wanted > 0) Contracts.cached(this@RaProfileActivity).firstOrNull { it.collectionId == wanted } else null)
+        }
+        LaunchedEffect(wanted) {
+            if (wanted > 0 && contract == null) {
+                contract =
+                    withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) }.getOrNull() }
+                        ?.firstOrNull { it.collectionId == wanted }
+            }
+        }
         var creating by remember { mutableStateOf(false) }
         // Coming back to the profile from a contract page lands on the Contracts tab
-        var profileTab by remember { mutableStateOf(0) }
+        var profileTab by remember { mutableStateOf(if (wanted > 0) 3 else 0) }
         BackHandler(enabled = gameId != null || contract != null || creating) {
             when {
                 creating -> creating = false
@@ -220,10 +231,16 @@ class RaProfileActivity : ComponentActivity() {
         var contracts by remember { mutableStateOf<List<Contracts.Contract>?>(null) }
         var contractsNote by remember { mutableStateOf<String?>(null) }
         var standings by remember { mutableStateOf<Map<Int, List<Contracts.Standing>>>(emptyMap()) }
+        val askNotifications =
+            androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
         // Contracts: refreshed every minute while the tab is open, so the bars move
         LaunchedEffect(tab) {
             onTab(tab)
             if (tab != 3) return@LaunchedEffect
+            // So contract requests and answers can reach you as notifications
+            if (!ContractNotices.canNotify(this@RaProfileActivity)) {
+                runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+            }
             while (true) {
                 withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }
                     .onSuccess {
@@ -559,6 +576,12 @@ class RaProfileActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        LaunchedEffect(confirmCancel) {
+            if (confirmCancel) {
+                kotlinx.coroutines.delay(5_000)
+                confirmCancel = false
+            }
+        }
         // The countdown moves every second
         LaunchedEffect(Unit) {
             while (true) {
@@ -602,27 +625,26 @@ class RaProfileActivity : ComponentActivity() {
                         }
                         Chip("Decline") { answer(false) }
                     }
-                    if (c.started) {
-                        Chip(
-                            "Play",
-                            gold = true,
-                            highlight = true,
-                            modifier = if (c.awaitingAnswerFrom(user)) Modifier else Modifier.focusRequester(first),
-                        ) {
-                            scope.launch {
-                                val game = localGame(c.romId)
-                                if (game == null) {
-                                    status = "This game isn't in your library on this device yet. Refresh the library from Settings, then try again."
-                                } else {
-                                    GameDetailActivity.launch(this@RaProfileActivity, game)
-                                }
+                    // The game's page: pick a save, download it if needed, play
+                    Chip(
+                        "Open game",
+                        gold = c.started,
+                        highlight = c.started,
+                        modifier = if (c.awaitingAnswerFrom(user)) Modifier else Modifier.focusRequester(first),
+                    ) {
+                        scope.launch {
+                            val game = localGame(c.romId)
+                            if (game == null) {
+                                status = "This game isn't in your library on this device yet. Refresh the library from Settings, then try again."
+                            } else {
+                                GameDetailActivity.launch(this@RaProfileActivity, game)
                             }
                         }
                     }
                     if (c.cancelableBy(user)) {
                         Chip(
                             if (confirmCancel) "Press again to cancel it" else "Cancel contract",
-                            modifier = if (!c.started && !c.awaitingAnswerFrom(user)) Modifier.focusRequester(first) else Modifier,
+                            danger = confirmCancel,
                         ) {
                             if (!confirmCancel) {
                                 confirmCancel = true
@@ -635,9 +657,7 @@ class RaProfileActivity : ComponentActivity() {
                             }
                         }
                     }
-                    Chip("Back", modifier = if (!c.started && !c.awaitingAnswerFrom(user) && !c.cancelableBy(user)) Modifier.focusRequester(first) else Modifier) {
-                        onBack()
-                    }
+                    Chip("Back") { onBack() }
                 }
                 if (c.isCreator(user) && !c.cancelableBy(user) && !c.finished) {
                     Text("Someone has accepted, so this contract is on. It can't be cancelled now.", color = Quiet, fontSize = 13.sp)
@@ -1180,11 +1200,13 @@ class RaProfileActivity : ComponentActivity() {
         highlight: Boolean = false,
         modifier: Modifier = Modifier,
         gold: Boolean = false,
+        danger: Boolean = false,
         onClick: () -> Unit,
     ) {
         var focused by remember { mutableStateOf(false) }
         val background =
             when {
+                danger -> Color(0xFFC62828)
                 gold && highlight -> Contracts.Gold
                 gold -> Contracts.GoldDeep
                 highlight -> Green

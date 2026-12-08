@@ -308,6 +308,45 @@ class BigPictureFragment : Fragment() {
         refreshInstalledIds()
         if (tab == Tab.INSTALLED) refreshInstalled()
         librarySystem?.let { loadLibrary(it) }
+        checkContracts()
+    }
+
+    /** Contract invitations waiting for you (the gold badge by your name). */
+    private var contractInvites by mutableStateOf(0)
+    private var contractDialogOpen = false
+
+    /** New contract news (an invitation, an answer, a start or an end) pops up once here. */
+    private fun checkContracts() {
+        val context = context?.applicationContext ?: return
+        val me = com.swordfish.lemuroid.app.tv.romm.RetroAchievementsAccount.load(context)?.username ?: return
+        contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context))
+        viewLifecycleOwner.lifecycleScope.launch {
+            val contracts = withContext(Dispatchers.IO) { runCatching { com.swordfish.lemuroid.app.tv.romm.Contracts.fetch(context) }.getOrNull() } ?: return@launch
+            contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, contracts)
+            if (contractDialogOpen || !isResumed) return@launch
+            val news =
+                withContext(Dispatchers.IO) {
+                    com.swordfish.lemuroid.app.tv.romm.ContractNotices.fresh(
+                        context,
+                        "popup",
+                        me,
+                        contracts,
+                        com.swordfish.lemuroid.app.tv.romm.RaWeb.apiKey(context),
+                    )
+                }
+            val first = news.firstOrNull() ?: return@launch
+            val more = news.size - 1
+            contractDialogOpen = true
+            AlertDialog.Builder(requireContext())
+                .setTitle(first.title)
+                .setMessage(first.text + if (more > 0) "\n\nPlus $more more contract update${if (more == 1) "" else "s"}." else "")
+                .setPositiveButton("Open contract") { _, _ ->
+                    startActivity(com.swordfish.lemuroid.app.tv.romm.ContractNotices.openIntent(requireContext(), first.contractId))
+                }
+                .setNegativeButton("Later", null)
+                .setOnDismissListener { contractDialogOpen = false }
+                .show()
+        }
     }
 
     private fun refreshInstalledIds() {
@@ -438,6 +477,22 @@ class BigPictureFragment : Fragment() {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 170.dp),
                     )
+                    if (contractInvites > 0) {
+                        // Contract requests waiting for you
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (contractInvites == 1) "1 contract request" else "$contractInvites contract requests",
+                            color = com.swordfish.lemuroid.app.tv.romm.Contracts.GoldInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(com.swordfish.lemuroid.app.tv.romm.Contracts.Gold)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             } else {
                 androidx.compose.foundation.Image(
