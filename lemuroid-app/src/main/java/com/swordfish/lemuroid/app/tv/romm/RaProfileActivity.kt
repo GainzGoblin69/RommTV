@@ -237,7 +237,7 @@ class RaProfileActivity : ComponentActivity() {
                 val list = contracts.orEmpty()
                 standings =
                     withContext(Dispatchers.IO) {
-                        list.associate { c -> c.collectionId to runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()) }
+                        list.filter { it.started }.associate { c -> c.collectionId to runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()) }
                     }
                 kotlinx.coroutines.delay(60_000)
             }
@@ -474,6 +474,12 @@ class RaProfileActivity : ComponentActivity() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(c.game, color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(Contracts.versus(c, user), color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                when {
+                    c.awaitingAnswerFrom(user) ->
+                        Text("You're invited: open it to accept or decline", color = Contracts.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    c.pending ->
+                        Text("Waiting for ${c.waitingOn.joinToString(", ")} to answer", color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         Contracts.timeLeft(c),
@@ -531,19 +537,28 @@ class RaProfileActivity : ComponentActivity() {
         contract: Contracts.Contract,
         onBack: () -> Unit,
     ) {
-        var standings by remember(contract) { mutableStateOf<List<Contracts.Standing>?>(null) }
-        var status by remember(contract) { mutableStateOf<String?>(null) }
-        var confirmCancel by remember(contract) { mutableStateOf(false) }
+        var current by remember(contract.collectionId) { mutableStateOf(contract) }
+        var standings by remember(contract.collectionId) { mutableStateOf<List<Contracts.Standing>?>(null) }
+        var status by remember(contract.collectionId) { mutableStateOf<String?>(null) }
+        var confirmCancel by remember(contract.collectionId) { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
         var tick by remember { mutableStateOf(0) }
+        var refresh by remember { mutableStateOf(0) }
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         val first = remember { FocusRequester() }
-        LaunchedEffect(contract) {
-            runCatching { first.requestFocus() }
+        LaunchedEffect(contract.collectionId, refresh) {
             while (true) {
-                standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, contract) }.getOrNull() } ?: standings
+                // Fresh answers from the server, then everyone's progress once it has started
+                withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }.getOrNull()
+                    ?.firstOrNull { it.collectionId == contract.collectionId }
+                    ?.let { current = it }
+                if (current.started) {
+                    standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, current) }.getOrNull() } ?: standings
+                }
                 kotlinx.coroutines.delay(30_000)
             }
         }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
         // The countdown moves every second
         LaunchedEffect(Unit) {
             while (true) {
@@ -551,41 +566,88 @@ class RaProfileActivity : ComponentActivity() {
                 tick++
             }
         }
+        val c = current
+
+        fun answer(accept: Boolean) {
+            if (busy) return
+            busy = true
+            scope.launch {
+                withContext(Dispatchers.IO) { runCatching { Contracts.answer(this@RaProfileActivity, c, user, accept) } }
+                    .onSuccess {
+                        status = null
+                        refresh++
+                    }
+                    .onFailure { status = "Couldn't send your answer: ${it.message ?: "no connection"}" }
+                busy = false
+            }
+        }
+
         Row(
             Modifier.fillMaxSize().verticalScrollable().padding(horizontal = 48.dp, vertical = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ContractStamp()
-                ContractCover(contract.cover, Modifier.width(190.dp).height(254.dp))
+                ContractCover(c.cover, Modifier.width(190.dp).height(254.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                androidx.compose.runtime.key(tick) { ContractDetails(contract, standings, user) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Chip("Play", gold = true, highlight = true, modifier = Modifier.focusRequester(first)) {
-                        scope.launch {
-                            val game = localGame(contract.romId)
-                            if (game == null) {
-                                status = "This game isn't in your library on this device yet. Refresh the library from Settings, then try again."
-                            } else {
-                                GameDetailActivity.launch(this@RaProfileActivity, game)
+                androidx.compose.runtime.key(tick) { ContractDetails(c, standings, user) }
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (c.awaitingAnswerFrom(user)) {
+                        Chip(if (busy) "Sending…" else "Accept contract", gold = true, highlight = true, modifier = Modifier.focusRequester(first)) {
+                            answer(true)
+                        }
+                        Chip("Decline") { answer(false) }
+                    }
+                    if (c.started) {
+                        Chip(
+                            "Play",
+                            gold = true,
+                            highlight = true,
+                            modifier = if (c.awaitingAnswerFrom(user)) Modifier else Modifier.focusRequester(first),
+                        ) {
+                            scope.launch {
+                                val game = localGame(c.romId)
+                                if (game == null) {
+                                    status = "This game isn't in your library on this device yet. Refresh the library from Settings, then try again."
+                                } else {
+                                    GameDetailActivity.launch(this@RaProfileActivity, game)
+                                }
                             }
                         }
                     }
-                    if (contract.creator.equals(user, ignoreCase = true)) {
-                        Chip(if (confirmCancel) "Press again to cancel it" else "Cancel contract") {
+                    if (c.cancelableBy(user)) {
+                        Chip(
+                            if (confirmCancel) "Press again to cancel it" else "Cancel contract",
+                            modifier = if (!c.started && !c.awaitingAnswerFrom(user)) Modifier.focusRequester(first) else Modifier,
+                        ) {
                             if (!confirmCancel) {
                                 confirmCancel = true
                                 return@Chip
                             }
                             scope.launch {
-                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(this@RaProfileActivity, contract) } }
+                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(this@RaProfileActivity, c) } }
                                     .onSuccess { onBack() }
                                     .onFailure { status = "Couldn't cancel it: ${it.message ?: "no connection"}" }
                             }
                         }
                     }
-                    Chip("Back") { onBack() }
+                    Chip("Back", modifier = if (!c.started && !c.awaitingAnswerFrom(user) && !c.cancelableBy(user)) Modifier.focusRequester(first) else Modifier) {
+                        onBack()
+                    }
+                }
+                if (c.isCreator(user) && !c.cancelableBy(user) && !c.finished) {
+                    Text("Someone has accepted, so this contract is on. It can't be cancelled now.", color = Quiet, fontSize = 13.sp)
+                }
+                if (c.pending && c.isCreator(user)) {
+                    Text(
+                        "The clock starts when everyone has answered. You can cancel until someone accepts.",
+                        color = Quiet,
+                        fontSize = 13.sp,
+                    )
                 }
                 status?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
             }
@@ -612,12 +674,56 @@ class RaProfileActivity : ComponentActivity() {
         var library by remember { mutableStateOf<List<Pick>?>(null) }
         var picked by remember { mutableStateOf<Pick?>(null) }
         var raGame by remember { mutableStateOf<Pair<Int, String>?>(null) }
-        var duration by remember { mutableStateOf(24 * 3_600_000L) }
+        var duration by remember { mutableStateOf(Contracts.WEEK) }
+        var customOn by remember { mutableStateOf(false) }
+        var customCount by remember { mutableStateOf("") }
+        var customUnit by remember { mutableStateOf(Contracts.DAY) }
+        var needsSignIn by remember { mutableStateOf(false) }
         var reward by remember { mutableStateOf("") }
         var status by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         val first = remember { FocusRequester() }
+
+        fun createNow() {
+            val pick = picked ?: return
+            val ra = raGame ?: return
+            if (busy) return
+            busy = true
+            status = null
+            scope.launch {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            Contracts.create(
+                                this@RaProfileActivity,
+                                creator = user,
+                                players = people.toList(),
+                                romId = pick.romId,
+                                raGameId = ra.first,
+                                game = pick.game.title,
+                                platform = ra.second,
+                                cover = pick.game.coverFrontUrl,
+                                durationMillis = duration,
+                                reward = reward.trim().ifBlank { "Loser buys the next round" },
+                            )
+                        }
+                    }
+                busy = false
+                result.onSuccess { onDone(it) }.onFailure { e ->
+                    status = e.message ?: "Couldn't create it."
+                    needsSignIn = (e as? Contracts.CreateException)?.needsSignIn == true
+                }
+            }
+        }
+        // After signing in to RomM again, the contract is created straight away
+        val signIn =
+            androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+                if (result.resultCode == android.app.Activity.RESULT_OK) {
+                    needsSignIn = false
+                    createNow()
+                }
+            }
 
         LaunchedEffect(Unit) {
             friends = withContext(Dispatchers.IO) { runCatching { RaWeb.friends(key) }.getOrDefault(emptyList()) }
@@ -650,7 +756,7 @@ class RaProfileActivity : ComponentActivity() {
                     listOfNotNull(
                         people.takeIf { it.isNotEmpty() }?.let { "You vs ${it.joinToString(", ")}" },
                         picked?.game?.title,
-                        if (step > 2) durationName(duration) else null,
+                        if (step > 2) Contracts.durationName(duration) else null,
                     ).joinToString("  ·  ")
                 if (summary.isNotBlank()) Text(summary, color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                 status?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
@@ -743,23 +849,63 @@ class RaProfileActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             DURATIONS.forEachIndexed { i, d ->
-                                Chip(durationName(d), gold = d == duration, highlight = d == duration, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                                val on = !customOn && d == duration
+                                Chip(Contracts.durationName(d), gold = on, highlight = on, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                                    customOn = false
                                     duration = d
+                                }
+                            }
+                            Chip("Custom…", gold = customOn, highlight = customOn) { customOn = true }
+                        }
+                    }
+                    if (customOn) {
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(top = 6.dp),
+                            ) {
+                                Field(
+                                    customCount,
+                                    { typed ->
+                                        customCount = typed.filter { it.isDigit() }.take(4)
+                                        customCount.toLongOrNull()?.takeIf { it > 0 }?.let { duration = it * customUnit }
+                                    },
+                                    "How many",
+                                    Modifier.width(160.dp),
+                                    numbers = true,
+                                )
+                                UNITS.forEach { (unit, label) ->
+                                    Chip(label, gold = unit == customUnit, highlight = unit == customUnit) {
+                                        customUnit = unit
+                                        customCount.toLongOrNull()?.takeIf { it > 0 }?.let { duration = it * unit }
+                                    }
                                 }
                             }
                         }
                     }
-                    item { Note("It starts as soon as you create it, and ends ${durationName(duration)} later.") }
+                    item {
+                        Note(
+                            "${Contracts.durationName(duration)}. The clock starts when everyone you invited has answered, " +
+                                "and the contract ends ${Contracts.durationName(duration)} later.",
+                        )
+                    }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Chip("Back") { step = 1 }
-                            Chip("Next", gold = true, highlight = true) { step = 3 }
+                            Chip("Next", gold = true, highlight = true) {
+                                if (customOn && (customCount.toLongOrNull() ?: 0L) <= 0L) {
+                                    status = "Type how many ${UNITS.first { it.first == customUnit }.second.lowercase()}."
+                                } else {
+                                    step = 3
+                                }
+                            }
                         }
                     }
                 }
                 // ---- payout
                 else -> {
-                    item { Field(reward, { reward = it }, "The payout, e.g. loser buys pizza", Modifier.fillMaxWidth().focusRequester(first)) }
+                    item { Field(reward, { reward = it }, "The payout, e.g. loser buys the next round", Modifier.fillMaxWidth().focusRequester(first)) }
                     item {
                         androidx.compose.foundation.layout.FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -769,35 +915,16 @@ class RaProfileActivity : ComponentActivity() {
                         }
                     }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) {
                             Chip("Back") { step = 2 }
-                            Chip(if (busy) "Creating…" else "Create contract", gold = true, highlight = true) {
-                                val pick = picked ?: return@Chip
-                                val ra = raGame ?: return@Chip
-                                if (busy) return@Chip
-                                busy = true
-                                scope.launch {
-                                    val result =
-                                        withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                Contracts.create(
-                                                    this@RaProfileActivity,
-                                                    creator = user,
-                                                    players = people.toList(),
-                                                    romId = pick.romId,
-                                                    raGameId = ra.first,
-                                                    game = pick.game.title,
-                                                    platform = ra.second,
-                                                    cover = pick.game.coverFrontUrl,
-                                                    durationMillis = duration,
-                                                    reward = reward.trim().ifBlank { "Bragging rights" },
-                                                )
-                                            }
-                                        }
-                                    busy = false
-                                    result.onSuccess { onDone(it) }.onFailure { status = it.message ?: "Couldn't create it." }
-                                }
+                            if (needsSignIn) {
+                                Chip("Sign in to RomM again", gold = true, highlight = true) { signIn.launch(android.content.Intent(this@RaProfileActivity, RommSignInActivity::class.java)) }
                             }
+                            Chip(if (busy) "Creating…" else "Create contract", gold = !needsSignIn, highlight = !needsSignIn) { createNow() }
                             Chip("Cancel") { onDone(null) }
                         }
                     }
@@ -812,6 +939,7 @@ class RaProfileActivity : ComponentActivity() {
         onChange: (String) -> Unit,
         hint: String,
         modifier: Modifier,
+        numbers: Boolean = false,
     ) {
         var focused by remember { mutableStateOf(false) }
         Box(
@@ -829,6 +957,10 @@ class RaProfileActivity : ComponentActivity() {
                 singleLine = true,
                 textStyle = TextStyle(color = TextColor, fontSize = 16.sp),
                 cursorBrush = SolidColor(Contracts.Gold),
+                keyboardOptions =
+                    androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = if (numbers) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
+                    ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1117,19 +1249,30 @@ class RaProfileActivity : ComponentActivity() {
         }
     }
 
-    private fun durationName(millis: Long): String =
-        when (val hours = millis / 3_600_000L) {
-            1L -> "1 hour"
-            in 2L..23L -> "$hours hours"
-            24L -> "1 day"
-            168L -> "1 week"
-            336L -> "2 weeks"
-            else -> "${hours / 24} days"
-        }
-
     private companion object {
-        val DURATIONS = listOf(1L, 3L, 6L, 12L, 24L, 72L, 168L, 336L).map { it * 3_600_000L }
-        val REWARDS = listOf("Loser buys pizza", "Loser buys coffee", "Winner picks the next game", "Loser does the dishes", "Bragging rights")
+        val DURATIONS =
+            listOf(
+                Contracts.HOUR,
+                6 * Contracts.HOUR,
+                Contracts.DAY,
+                3 * Contracts.DAY,
+                Contracts.WEEK,
+                2 * Contracts.WEEK,
+                Contracts.MONTH,
+                3 * Contracts.MONTH,
+                6 * Contracts.MONTH,
+                Contracts.YEAR,
+            )
+        val UNITS = listOf(Contracts.HOUR to "Hours", Contracts.DAY to "Days", Contracts.WEEK to "Weeks", Contracts.MONTH to "Months", Contracts.YEAR to "Years")
+        val REWARDS =
+            listOf(
+                "Loser buys the next round",
+                "Loser buys a 6-pack",
+                "Loser buys a case of beer",
+                "Loser buys a pitcher",
+                "Loser buys a round of shots",
+                "Loser buys a bottle of whiskey",
+            )
         val Ground = RommSignInActivity.Ground
         val Panel = RommSignInActivity.Panel
         val Line = RommSignInActivity.Line

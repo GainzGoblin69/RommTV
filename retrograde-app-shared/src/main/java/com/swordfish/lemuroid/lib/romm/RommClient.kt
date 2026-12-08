@@ -605,6 +605,37 @@ class RommClient(private val session: RommSession) {
         return id
     }
 
+    class RommNote(val id: Int, val title: String, val content: String, val username: String, val createdAt: String)
+
+    /** Your notes and everyone's public notes on a game, newest first, optionally only those with a tag. */
+    fun romNotes(
+        romId: Int,
+        tag: String? = null,
+    ): List<RommNote> {
+        val builder = url("api/roms/$romId/notes")
+        tag?.let { builder.addQueryParameter("tags", it) }
+        val array = JSONArray(getJson(builder.build()))
+        return (0 until array.length()).map { array.getJSONObject(it) }.map {
+            RommNote(it.optInt("id"), it.optString("title"), it.optString("content"), it.optString("username"), it.optString("created_at"))
+        }
+    }
+
+    fun createRomNote(
+        romId: Int,
+        title: String,
+        content: String,
+        public: Boolean,
+        tags: List<String>,
+    ) {
+        val body =
+            JSONObject()
+                .put("title", title)
+                .put("content", content)
+                .put("is_public", public)
+                .put("tags", JSONArray(tags))
+        execute(authed(Request.Builder().url(url("api/roms/$romId/notes").build())).post(body.toString().toRequestBody(JSON)).build()).close()
+    }
+
     fun deleteCollection(id: Int) {
         execute(authed(Request.Builder().url(url("api/collections/$id").build())).delete().build()).close()
     }
