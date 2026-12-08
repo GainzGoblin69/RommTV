@@ -313,16 +313,22 @@ class BigPictureFragment : Fragment() {
 
     /** Contract invitations waiting for you (the gold badge by your name). */
     private var contractInvites by mutableStateOf(0)
+
+    /** Cancelled a running contract in the last month. */
+    private var gayGuy by mutableStateOf(false)
     private var contractDialogOpen = false
 
     /** New contract news (an invitation, an answer, a start or an end) pops up once here. */
     private fun checkContracts() {
         val context = context?.applicationContext ?: return
         val me = com.swordfish.lemuroid.app.tv.romm.RetroAchievementsAccount.load(context)?.username ?: return
-        contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context))
+        val cached = com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context)
+        contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, cached)
+        gayGuy = com.swordfish.lemuroid.app.tv.romm.Contracts.isGayGuy(cached, me)
         viewLifecycleOwner.lifecycleScope.launch {
             val contracts = withContext(Dispatchers.IO) { runCatching { com.swordfish.lemuroid.app.tv.romm.Contracts.fetch(context) }.getOrNull() } ?: return@launch
             contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, contracts)
+            gayGuy = com.swordfish.lemuroid.app.tv.romm.Contracts.isGayGuy(com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context), me)
             if (contractDialogOpen || !isResumed) return@launch
             val news =
                 withContext(Dispatchers.IO) {
@@ -468,15 +474,19 @@ class BigPictureFragment : Fragment() {
                         modifier = Modifier.size(34.dp).clip(CircleShape).border(2.dp, Lime, CircleShape),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        ra.username,
-                        color = TextColor,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 170.dp),
-                    )
+                    Column {
+                        Text(
+                            ra.username,
+                            color = TextColor,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp),
+                        )
+                        // Cancelled a running contract this past month
+                        if (gayGuy) com.swordfish.lemuroid.app.tv.romm.GayGuyTag()
+                    }
                     if (contractInvites > 0) {
                         // Contract requests waiting for you
                         Spacer(Modifier.width(8.dp))

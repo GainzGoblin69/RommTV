@@ -64,7 +64,7 @@ object ContractNotices {
             val who = c.creator
             if (c.cancelled) {
                 if (!c.cancelledBy.equals(me, ignoreCase = true)) {
-                    out += Notice("cancelled:${c.collectionId}", c.collectionId, "${c.cancelledBy} cancelled your contract", "${c.game}. They're officially a gay guy now.")
+                    out += Notice("cancelled:${c.collectionId}", c.collectionId, "${c.cancelledBy} cancelled your contract", if (c.started) "${c.game}. They're officially a gay guy for the next month." else "${c.game}. It hadn't started yet.")
                 }
                 continue
             }

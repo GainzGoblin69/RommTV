@@ -284,6 +284,23 @@ object Contracts {
             c.romId == romId && c.active && c.participants.any { it.equals(me, ignoreCase = true) }
         }
 
+    private const val SHAME_DAYS = 30L
+
+    /**
+     * Cancelling a contract after the clock started makes you a gay guy for a month (a compliment among friends).
+     * True while that month lasts, from the last fetch.
+     */
+    fun isGayGuy(
+        contracts: List<Contract>,
+        user: String?,
+    ): Boolean {
+        if (user == null) return false
+        val since = System.currentTimeMillis() - SHAME_DAYS * DAY
+        return contracts.any { c ->
+            c.cancelledBy.equals(user, ignoreCase = true) && c.started && c.cancelledAt >= c.start && c.cancelledAt > since
+        }
+    }
+
     /** The contract you're in for this game that's running or waiting for answers, if any (from the last fetch). */
     fun forGame(
         context: Context,
@@ -514,6 +531,36 @@ fun ContractStamp(
     ) {
         Text(text, color = Contracts.Gold, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
     }
+}
+
+/** "aka gay guy", in rainbow letters. */
+@Composable
+fun GayGuyTag(
+    modifier: Modifier = Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+) {
+    Text(
+        "aka gay guy",
+        modifier = modifier,
+        style =
+            androidx.compose.ui.text.TextStyle(
+                brush =
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFFFF3B30),
+                            Color(0xFFFF9500),
+                            Color(0xFFFFCC00),
+                            Color(0xFF34C759),
+                            Color(0xFF0A84FF),
+                            Color(0xFFAF52DE),
+                        ),
+                    ),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Black,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+            ),
+        maxLines = 1,
+    )
 }
 
 /** A progress bar; gold for whoever's ahead. */

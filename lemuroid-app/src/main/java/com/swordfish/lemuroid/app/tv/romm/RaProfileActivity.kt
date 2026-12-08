@@ -342,6 +342,7 @@ class RaProfileActivity : ComponentActivity() {
                     Spacer(Modifier.width(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(p.user, color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        if (remember(p.user) { Contracts.isGayGuy(Contracts.cached(this@RaProfileActivity), p.user) }) GayGuyTag(fontSize = 18.sp)
                         if (p.memberSince.isNotBlank()) Text("Joined ${RaWeb.prettyDate(p.memberSince)}", color = Quiet, fontSize = 13.sp)
                         if (p.motto.isNotBlank()) Text(p.motto, color = TextColor, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -493,7 +494,13 @@ class RaProfileActivity : ComponentActivity() {
                         AsyncImage(f.picUrl, null, Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(f.user, color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(f.user, color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                if (remember(f.user) { Contracts.isGayGuy(Contracts.cached(this@RaProfileActivity), f.user) }) {
+                                    Spacer(Modifier.width(10.dp))
+                                    GayGuyTag()
+                                }
+                            }
                             Text("${f.points} hardcore · ${f.softcorePoints} softcore points", color = Quiet, fontSize = 13.sp)
                             Text(
                                 when {
@@ -755,7 +762,11 @@ class RaProfileActivity : ComponentActivity() {
                 ) {
                     Text("Cancel this contract?", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Are you sure you want to cancel? You will be considered a gay guy.",
+                        if (c.started) {
+                            "Are you sure you want to cancel? You will be considered a gay guy for 1 month."
+                        } else {
+                            "Nothing's started yet, so calling it off now is free."
+                        },
                         color = TextColor,
                         fontSize = 16.sp,
                         lineHeight = 22.sp,
