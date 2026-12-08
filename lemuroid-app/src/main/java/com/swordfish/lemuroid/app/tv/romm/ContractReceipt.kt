@@ -45,6 +45,9 @@ object ContractReceipt {
         class Space(h: Float) : Row(h)
 
         class Barcode(val seed: String) : Row(150f)
+
+        /** A QR code that opens the contract on the RomM server, with a caption beside it. */
+        class Qr(val url: String, val caption: List<String>) : Row(250f)
     }
 
     private fun mono(
@@ -86,9 +89,16 @@ object ContractReceipt {
         return "RTV-" + digest.take(4).joinToString("") { "%02X".format(it) }
     }
 
+    /** The contract's page on the RomM website (its collection: the game, the terms, and everyone's answers). */
+    fun contractUrl(
+        server: String,
+        contract: Contracts.Contract,
+    ) = server.trimEnd('/') + "/collection/" + contract.collectionId
+
     fun render(
         lines: List<Line>,
         issuedBy: String,
+        server: String,
     ): Bitmap {
         val rows = mutableListOf<Row>()
         fun text(
@@ -132,6 +142,9 @@ object ContractReceipt {
             rows += Row.Pair("OWED BY", line.losers.joinToString(", ").ifBlank { "-" }, 32f, true)
             text("PAYOUT DUE:", 30f, true)
             text("  1 x ${c.reward.uppercase()}", 34f, true)
+            rows += Row.Space(8f)
+            val url = contractUrl(server, c)
+            rows += Row.Qr(url, listOf("SCAN FOR PROOF", "Contract #${c.collectionId} on RomM:", "terms, players, answers", "and payment status.", url.substringAfter("://")))
             rows += Row.Rule(true)
         }
 
@@ -238,6 +251,27 @@ object ContractReceipt {
                         canvas.drawRect(x, y + 10f, x + w, y + row.height - 10f, bars)
                         x += w + 4f + ((b shr 4) % 3) * 3f
                         i++
+                    }
+                }
+                is Row.Qr -> {
+                    val size = 220
+                    runCatching {
+                        val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
+                        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(row.url, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints)
+                        val dark = Paint().apply { color = INK }
+                        for (qx in 0 until size) {
+                            for (qy in 0 until size) {
+                                if (matrix[qx, qy]) canvas.drawRect(MARGIN + qx, y + 10f + qy, MARGIN + qx + 1, y + 11f + qy, dark)
+                            }
+                        }
+                    }
+                    var ty = y + 44f
+                    row.caption.forEachIndexed { i, line ->
+                        val p = mono(if (i == 0) 32f else 24f, i == 0).apply { color = if (i == 0) INK else FADED }
+                        var t = line
+                        while (t.isNotEmpty() && p.measureText(t) > right - (MARGIN + size + 30f)) t = t.dropLast(1)
+                        canvas.drawText(t, MARGIN + size + 30f, ty, p)
+                        ty += if (i == 0) 46f else 34f
                     }
                 }
                 is Row.Space -> Unit

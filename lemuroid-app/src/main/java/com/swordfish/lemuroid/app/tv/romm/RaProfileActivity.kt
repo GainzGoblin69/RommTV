@@ -996,7 +996,7 @@ class RaProfileActivity : ComponentActivity() {
                         }
                         busy = true
                         scope.launch {
-                            picture = withContext(Dispatchers.Default) { runCatching { ContractReceipt.render(lines, user) }.getOrNull() }
+                            picture = withContext(Dispatchers.Default) { runCatching { ContractReceipt.render(lines, user, com.swordfish.lemuroid.lib.romm.RommSession(this@RaProfileActivity).serverUrl) }.getOrNull() }
                             busy = false
                             if (picture == null) status = "Couldn't make the receipt."
                         }
