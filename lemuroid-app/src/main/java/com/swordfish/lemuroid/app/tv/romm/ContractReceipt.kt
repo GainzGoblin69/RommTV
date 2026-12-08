@@ -47,7 +47,7 @@ object ContractReceipt {
         class Barcode(val seed: String) : Row(150f)
 
         /** A QR code that opens the contract on the RomM server, with a caption beside it. */
-        class Qr(val url: String, val caption: List<String>) : Row(250f)
+        class Qr(val url: String, val caption: List<String>) : Row(280f)
     }
 
     private fun mono(
@@ -142,9 +142,6 @@ object ContractReceipt {
             rows += Row.Pair("OWED BY", line.losers.joinToString(", ").ifBlank { "-" }, 32f, true)
             text("PAYOUT DUE:", 30f, true)
             text("  1 x ${c.reward.uppercase()}", 34f, true)
-            rows += Row.Space(8f)
-            val url = contractUrl(server, c)
-            rows += Row.Qr(url, listOf("SCAN FOR PROOF", "Contract #${c.collectionId} on RomM:", "terms, players, answers", "and payment status.", url.substringAfter("://")))
             rows += Row.Rule(true)
         }
 
@@ -161,7 +158,22 @@ object ContractReceipt {
         rows += Row.Space(16f)
         text("*** THANK YOU FOR PLAYING ***", 32f, true, Paint.Align.CENTER)
         text("Verified by RetroAchievements", 24f, align = Paint.Align.CENTER, color = FADED)
-        rows += Row.Space(90f)
+        rows += Row.Space(36f)
+        // Store-receipt style footer: the logo, then a QR code with a pitch beside it
+        text("GAMING", 72f, true, Paint.Align.CENTER)
+        rows += Row.Space(10f)
+        val first = lines.first().contract
+        rows +=
+            Row.Qr(
+                contractUrl(server, first),
+                listOf(
+                    "Check the receipts.",
+                    if (lines.size == 1) "Scan to see the" else "Scan to see the",
+                    if (lines.size == 1) "contract on RomM." else "first contract on RomM.",
+                ),
+            )
+        text(SimpleDateFormat("MM/dd/yy        HH:mm:ss", Locale.US).format(Date(now)), 28f, align = Paint.Align.CENTER)
+        rows += Row.Space(80f)
 
         val height = rows.sumOf { it.height.toDouble() }.toInt()
         val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
@@ -254,24 +266,36 @@ object ContractReceipt {
                     }
                 }
                 is Row.Qr -> {
-                    val size = 220
+                    val size = 250
+                    val left = MARGIN + 40f
                     runCatching {
-                        val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
+                        val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)
                         val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(row.url, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints)
                         val dark = Paint().apply { color = INK }
                         for (qx in 0 until size) {
-                            for (qy in 0 until size) {
-                                if (matrix[qx, qy]) canvas.drawRect(MARGIN + qx, y + 10f + qy, MARGIN + qx + 1, y + 11f + qy, dark)
+                            var qy = 0
+                            while (qy < size) {
+                                if (matrix[qx, qy]) {
+                                    // Draw runs of dark pixels in one go
+                                    var run = qy
+                                    while (run < size && matrix[qx, run]) run++
+                                    canvas.drawRect(left + qx, y + 10f + qy, left + qx + 1, y + 10f + run, dark)
+                                    qy = run
+                                } else {
+                                    qy++
+                                }
                             }
                         }
                     }
-                    var ty = y + 44f
+                    // The pitch beside it: first line plain, the rest bold, like a store's
+                    var ty = y + 70f
+                    val textLeft = left + size + 36f
                     row.caption.forEachIndexed { i, line ->
-                        val p = mono(if (i == 0) 32f else 24f, i == 0).apply { color = if (i == 0) INK else FADED }
+                        val p = mono(if (i == 0) 34f else 38f, i > 0)
                         var t = line
-                        while (t.isNotEmpty() && p.measureText(t) > right - (MARGIN + size + 30f)) t = t.dropLast(1)
-                        canvas.drawText(t, MARGIN + size + 30f, ty, p)
-                        ty += if (i == 0) 46f else 34f
+                        while (t.isNotEmpty() && p.measureText(t) > right - textLeft) t = t.dropLast(1)
+                        canvas.drawText(t, textLeft, ty, p)
+                        ty += if (i == 0) 58f else 52f
                     }
                 }
                 is Row.Space -> Unit
