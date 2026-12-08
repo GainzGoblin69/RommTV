@@ -141,7 +141,7 @@ object ContractReceipt {
         rows += Row.Pair("AMOUNT DUE", "IN FULL", 36f, true)
         rows += Row.Rule(false)
         rows += Row.Space(10f)
-        text("Payment is due upon receipt. Late payment may result in \"aka gay guy\" status.", 26f, align = Paint.Align.CENTER, color = FADED)
+        text("Payment is due upon receipt. Late payment may result in \"gay guy\" status.", 26f, align = Paint.Align.CENTER, color = FADED)
         rows += Row.Space(16f)
         rows += Row.Barcode(number(lines))
         text(number(lines), 26f, align = Paint.Align.CENTER, color = FADED)
