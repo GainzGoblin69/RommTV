@@ -330,6 +330,33 @@ object RaWeb {
         }
     }
 
+    data class Friend(val user: String, val points: Int, val softcorePoints: Int, val iFollow: Boolean, val followsMe: Boolean) {
+        val picUrl get() = "$MEDIA/UserPic/$user.png"
+    }
+
+    /** Your friends list: people you follow first (marked if they follow you back), then people who follow you. */
+    fun friendList(key: String): List<Friend> {
+        fun rows(endpoint: String) =
+            runCatching {
+                val a = JSONObject(get(key, endpoint, "c" to 500)).optJSONArray("Results") ?: JSONArray()
+                (0 until a.length()).map { a.getJSONObject(it) }
+            }.getOrDefault(emptyList())
+        val following =
+            rows("API_GetUsersIFollow").map {
+                Friend(it.optString("User"), it.optInt("Points"), it.optInt("PointsSoftcore"), true, it.optBoolean("IsFollowingMe"))
+            }
+        val followers =
+            rows("API_GetUsersFollowingMe").map {
+                Friend(it.optString("User"), it.optInt("Points"), it.optInt("PointsSoftcore"), it.optBoolean("AmIFollowing"), true)
+            }
+        val byName = linkedMapOf<String, Friend>()
+        (following + followers).filter { it.user.isNotBlank() }.forEach { f ->
+            val old = byName[f.user.lowercase()]
+            byName[f.user.lowercase()] = if (old == null) f else old.copy(iFollow = old.iFollow || f.iFollow, followsMe = old.followsMe || f.followsMe)
+        }
+        return byName.values.sortedWith(compareByDescending<Friend> { it.iFollow }.thenBy { it.user.lowercase() })
+    }
+
     /** People you follow and people who follow you on RetroAchievements (usernames, no repeats). */
     fun friends(key: String): List<String> {
         fun names(endpoint: String): List<String> =
