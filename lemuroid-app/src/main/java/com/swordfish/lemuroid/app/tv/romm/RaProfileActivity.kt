@@ -595,6 +595,24 @@ class RaProfileActivity : ComponentActivity() {
             if (busy) return
             busy = true
             scope.launch {
+                if (accept) {
+                    // Nobody may have a head start: check you and everyone already in
+                    val found =
+                        withContext(Dispatchers.IO) {
+                            runCatching { Contracts.priorProgress(key, c.raGameId, listOf(user) + c.participants) }
+                        }
+                    val problem =
+                        when {
+                            found.isFailure -> "Couldn't check everyone's progress on RetroAchievements. Try again."
+                            found.getOrThrow().isNotEmpty() -> Contracts.priorProgressMessage(c.game, found.getOrThrow(), user)
+                            else -> null
+                        }
+                    if (problem != null) {
+                        status = problem
+                        busy = false
+                        return@launch
+                    }
+                }
                 withContext(Dispatchers.IO) { runCatching { Contracts.answer(this@RaProfileActivity, c, user, accept) } }
                     .onSuccess {
                         status = null
@@ -840,15 +858,27 @@ class RaProfileActivity : ComponentActivity() {
                                         withContext(Dispatchers.IO) {
                                             runCatching { com.swordfish.lemuroid.lib.romm.RommClient(com.swordfish.lemuroid.lib.romm.RommSession(this@RaProfileActivity)).romDetail(pick.romId) }.getOrNull()
                                         }
-                                    busy = false
                                     val ra = detail?.raId?.takeIf { it > 0 }
+                                    val found =
+                                        if (ra == null) {
+                                            null
+                                        } else {
+                                            status = "Checking that everyone is starting ${pick.game.title} fresh…"
+                                            withContext(Dispatchers.IO) { runCatching { Contracts.priorProgress(key, ra, listOf(user) + people) } }
+                                        }
                                     if (ra == null) {
                                         status = "${pick.game.title} has no RetroAchievements set, so progress can't be tracked. Pick another game."
+                                    } else if (found == null || found.isFailure) {
+                                        status = "Couldn't check everyone's progress in ${pick.game.title} on RetroAchievements. Try again."
+                                    } else if (found.getOrThrow().isNotEmpty()) {
+                                        status = Contracts.priorProgressMessage(pick.game.title, found.getOrThrow(), user)
                                     } else {
+                                        status = null
                                         picked = pick
                                         raGame = ra to (detail?.platformName ?: "")
                                         step = 2
                                     }
+                                    busy = false
                                 }
                             }) {
                                 AsyncImage(pick.game.coverFrontUrl, null, Modifier.width(48.dp).height(64.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)

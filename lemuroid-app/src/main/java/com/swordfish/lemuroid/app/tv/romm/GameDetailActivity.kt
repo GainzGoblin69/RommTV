@@ -220,10 +220,10 @@ class GameDetailActivity : ComponentActivity() {
     private fun refreshContract(loaded: Game) {
         val me = RetroAchievementsAccount.load(applicationContext)?.username ?: return
         val romId = RommSync.romId(loaded) ?: return
-        contract = Contracts.activeFor(this, romId, me)
+        contract = Contracts.forGame(this, romId, me)
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@GameDetailActivity) } }
-            contract = Contracts.activeFor(this@GameDetailActivity, romId, me)
+            contract = Contracts.forGame(this@GameDetailActivity, romId, me)
         }
     }
 
@@ -630,7 +630,7 @@ class GameDetailActivity : ComponentActivity() {
                     } else {
                         // Under contract: a gold border and a stamp; select the cover for the contract's details
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ContractStamp()
+                            ContractStamp(text = if (underContract.active) "CONTRACTED" else "PENDING")
                             var coverFocused by remember { mutableStateOf(false) }
                             Box(
                                 Modifier
@@ -652,9 +652,15 @@ class GameDetailActivity : ComponentActivity() {
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         contract?.let { c ->
+                            val me = RetroAchievementsAccount.load(this@GameDetailActivity)?.username
                             Text(
-                                "UNDER CONTRACT  ·  ${Contracts.versus(c, RetroAchievementsAccount.load(this@GameDetailActivity)?.username)}  ·  " +
-                                    "${Contracts.timeLeft(c)}  ·  Payout: ${c.reward}",
+                                if (c.active) {
+                                    "UNDER CONTRACT  ·  ${Contracts.versus(c, me)}  ·  ${Contracts.timeLeft(c)}  ·  Payout: ${c.reward}"
+                                } else {
+                                    "CONTRACT PENDING  ·  ${Contracts.versus(c, me)}  ·  " +
+                                        (if (c.awaitingAnswerFrom(me)) "waiting for your answer" else "waiting for ${c.waitingOn.joinToString(", ")}") +
+                                        "  ·  ${Contracts.durationName(c.duration)} once accepted  ·  Payout: ${c.reward}"
+                                },
                                 color = Contracts.Gold,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
