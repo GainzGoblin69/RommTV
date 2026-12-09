@@ -291,7 +291,11 @@ class RaProfileActivity : ComponentActivity() {
                 val list = contracts.orEmpty()
                 standings =
                     withContext(Dispatchers.IO) {
-                        list.filter { it.started && !it.past }.associate { c -> c.collectionId to runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()) }
+                        list.filter { it.started && !it.past }.associate { c ->
+                            val st = runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList())
+                            Contracts.checkFinish(this@RaProfileActivity, c, st)
+                            c.collectionId to st
+                        }
                     }
                 kotlinx.coroutines.delay(60_000)
             }
@@ -680,6 +684,14 @@ class RaProfileActivity : ComponentActivity() {
                     ?.let { current = it }
                 if (current.started) {
                     standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, current) }.getOrNull() } ?: standings
+                    // Someone hit 100%: end it now for everyone
+                    val now = standings
+                    if (now != null && withContext(Dispatchers.IO) { Contracts.checkFinish(this@RaProfileActivity, current, now) }) {
+                        withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }.getOrNull()
+                            ?.firstOrNull { it.collectionId == contract.collectionId }
+                            ?.let { current = it }
+                        standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, current) }.getOrNull() } ?: standings
+                    }
                 }
                 kotlinx.coroutines.delay(30_000)
             }

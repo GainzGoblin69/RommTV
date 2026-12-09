@@ -107,6 +107,8 @@ object ContractNotices {
                         c.collectionId,
                         "Contract over: ${c.game}",
                         when {
+                            c.wonEarly && c.wonBy.equals(me, ignoreCase = true) -> "You finished the game first and won! ${c.reward}."
+                            c.wonEarly -> "${c.wonBy} finished the game first and won. ${c.reward}."
                             leader == null -> "Time's up. Open it to see who won. Payout: ${c.reward}."
                             leader.user.equals(me, ignoreCase = true) -> "You won! ${c.reward}."
                             else -> "${leader.user} won. ${c.reward}."
@@ -206,7 +208,15 @@ class ContractCheckWork(context: Context, params: WorkerParameters) : CoroutineW
         withContext(Dispatchers.IO) {
             val me = RetroAchievementsAccount.load(applicationContext)?.username ?: return@withContext Result.success()
             if (!RommSession(applicationContext).isSignedIn) return@withContext Result.success()
-            val contracts = runCatching { Contracts.fetch(applicationContext) }.getOrElse { return@withContext Result.success() }
+            var contracts = runCatching { Contracts.fetch(applicationContext) }.getOrElse { return@withContext Result.success() }
+            // Someone finished a running contract's game: end it now, so everyone hears right away
+            RaWeb.apiKey(applicationContext)?.let { key ->
+                val ended =
+                    contracts.filter { it.active && it.involves(me) }.count { c ->
+                        Contracts.checkFinish(applicationContext, c, runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()))
+                    }
+                if (ended > 0) contracts = runCatching { Contracts.fetch(applicationContext) }.getOrDefault(contracts)
+            }
             ContractNotices.fresh(applicationContext, "system", me, contracts, RaWeb.apiKey(applicationContext))
                 .forEach { ContractNotices.post(applicationContext, it) }
             Result.success()
