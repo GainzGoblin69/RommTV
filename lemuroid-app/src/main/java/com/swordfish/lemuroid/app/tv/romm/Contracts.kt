@@ -84,7 +84,12 @@ object Contracts {
         val paidAt: Long = 0L,
         /** Each player's progress in the game when they signed up (lowercase username). */
         val starting: Map<String, Progress> = emptyMap(),
+        /** Someone finished the game (100%) before the deadline: they win and it ends right then. */
+        val wonBy: String? = null,
+        val wonAt: Long = 0L,
     ) {
+        val wonEarly get() = wonBy != null
+
         fun startingOf(user: String?) = user?.let { starting[it.lowercase()] }
 
         val cancelled get() = cancelledBy != null
@@ -121,7 +126,7 @@ object Contracts {
 
         /** The clock starts with the last answer. */
         val start: Long get() = if (started) invited.mapNotNull { answerOf(it)?.at }.maxOrNull() ?: created else 0L
-        val end: Long get() = if (started) start + duration else 0L
+        val end: Long get() = if (started) (if (wonAt > 0) minOf(wonAt, start + duration) else start + duration) else 0L
 
         val active get() = !cancelled && started && System.currentTimeMillis() < end
         val finished get() = !cancelled && started && System.currentTimeMillis() >= end
@@ -191,6 +196,8 @@ object Contracts {
             paidBy = paidBy,
             paidAt = o.optLong("paidAt"),
             starting = starting,
+            wonBy = o.optString("wonBy").ifBlank { null },
+            wonAt = o.optLong("wonAt"),
         )
     }
 
@@ -238,7 +245,9 @@ object Contracts {
                         .put("cancelledBy", c.cancelledBy.orEmpty())
                         .put("cancelledAt", c.cancelledAt)
                         .put("paidBy", c.paidBy.orEmpty())
-                        .put("paidAt", c.paidAt),
+                        .put("paidAt", c.paidAt)
+                        .put("wonBy", c.wonBy.orEmpty())
+                        .put("wonAt", c.wonAt),
                 )
             }
             cacheFile(context).writeText(array.toString())
@@ -270,6 +279,8 @@ object Contracts {
                 var paidBy: String? = null
                 var paidAt = 0L
                 val starting = c.starting.toMutableMap()
+                var wonBy: String? = null
+                var wonAt = 0L
                 // Notes come newest first, so someone's latest answer wins
                 notesByRom[c.romId].orEmpty().forEach { note ->
                     val at = note.content.indexOf(MARKER)
@@ -277,6 +288,16 @@ object Contracts {
                     val o = runCatching { JSONObject(note.content.substring(at + MARKER.length).trim()) }.getOrNull() ?: return@forEach
                     if (o.optInt("contract") != c.collectionId) return@forEach
                     val user = o.optString("user").lowercase()
+                    if (o.optString("answer") == "won") {
+                        // Someone hit 100%: the earliest finish (by RetroAchievements' unlock time) wins
+                        val at = o.optLong("at")
+                        val name = c.participants.firstOrNull { it.equals(o.optString("user"), ignoreCase = true) } ?: return@forEach
+                        if (at > 0 && (wonBy == null || at < wonAt)) {
+                            wonBy = name
+                            wonAt = at
+                        }
+                        return@forEach
+                    }
                     if (o.optString("answer") == "paid") {
                         val time = noteTime(note.createdAt) ?: return@forEach
                         val name = c.players.firstOrNull { it.equals(user, ignoreCase = true) } ?: return@forEach
@@ -303,7 +324,7 @@ object Contracts {
                     // Their progress when they accepted
                     o.optJSONObject("progress")?.let { starting[user] = Progress.from(it) }
                 }
-                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt, starting = starting)
+                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt, starting = starting, wonBy = wonBy, wonAt = wonAt)
             }
         saveCache(context, contracts)
         return contracts
@@ -508,8 +529,11 @@ object Contracts {
         val lastAt: Long?,
         /** What they're doing in the game now, when it's this game. */
         val presence: String,
+        /** When they reached 100% during the contract (counting achievements from before it too), or null. */
+        val finishedAt: Long? = null,
     ) {
-        val fraction get() = if (total > 0) score.toFloat() / total else 0f
+        val finished get() = finishedAt != null
+        val fraction get() = if (finished) 1f else if (total > 0) score.toFloat() / total else 0f
     }
 
     /** Everyone's progress in the contract, leader first. Blocking; needs your RetroAchievements web API key. */
@@ -528,15 +552,48 @@ object Contracts {
                 counted.mapNotNull { a ->
                     RaWeb.millis(a.firstEarned)?.takeIf { it in contract.start..contract.end }?.let { a to it }
                 }
+            // 100%: every counted achievement earned, whenever; it counts as a finish if the last one came during the contract
+            val allTimes = counted.map { RaWeb.millis(it.firstEarned) }
+            val completedAt = if (counted.isNotEmpty() && allTimes.all { it != null }) allTimes.maxOf { it!! } else null
             Standing(
                 user = player,
+                finishedAt = completedAt?.takeIf { it in contract.start..contract.end },
                 score = if (useMilestones) inWindow.size else inWindow.sumOf { it.first.points },
                 total = if (useMilestones) milestones.size else all.sumOf { it.points },
                 unit = if (useMilestones) "milestones" else "points",
                 lastAt = inWindow.maxOfOrNull { it.second },
                 presence = profile?.takeIf { it.lastGameId == contract.raGameId }?.richPresence.orEmpty(),
             )
-        }.sortedWith(compareByDescending<Standing> { it.score }.thenBy { it.lastAt ?: Long.MAX_VALUE })
+        }.sortedWith(
+            compareBy<Standing> { it.finishedAt ?: Long.MAX_VALUE }
+                .thenByDescending { it.score }
+                .thenBy { it.lastAt ?: Long.MAX_VALUE },
+        )
+
+    /**
+     * If someone has finished the game during a running contract, records it on the server (a note on the game, like
+     * answers) so the contract ends for everyone right away with them as the winner. Returns true if it just ended. Blocking.
+     */
+    fun checkFinish(
+        context: Context,
+        contract: Contract,
+        standings: List<Standing>,
+    ): Boolean {
+        if (!contract.active || contract.wonEarly) return false
+        val first = standings.filter { it.finished }.minByOrNull { it.finishedAt!! } ?: return false
+        val data = JSONObject().put("contract", contract.collectionId).put("user", first.user).put("answer", "won").put("at", first.finishedAt)
+        runCatching {
+            RommClient(RommSession(context)).createRomNote(
+                contract.romId,
+                title = "${first.user} won a contract early",
+                content = "${first.user} finished ${contract.game} on ${dateTime(first.finishedAt!!)}, winning the RomM TV contract " +
+                    "(payout: ${contract.reward}).\n\n" + MARKER + data.toString(),
+                public = true,
+                tags = listOf(TAG),
+            )
+        }.onFailure { return false }
+        return true
+    }
 
     // ---- words
 
@@ -546,6 +603,7 @@ object Contracts {
     fun timeLeft(contract: Contract): String {
         if (contract.cancelled) return "Cancelled by ${contract.cancelledBy}"
         if (contract.declinedByAll) return "Declined"
+        if (contract.wonEarly) return "Won early by ${contract.wonBy} on ${dateTime(contract.wonAt)}"
         if (contract.pending) return "Starts when everyone accepts"
         val left = contract.end - System.currentTimeMillis()
         if (left <= 0) return "Ended ${dateTime(contract.end)}"
@@ -774,7 +832,7 @@ fun ContractDetails(
                 val leader = standings.firstOrNull()?.takeIf { it.score > 0 }
                 standings.forEach { s ->
                     val isLeader = s === leader
-                    val name = if (s.user.equals(me, ignoreCase = true)) "You" else s.user
+                    val name = (if (s.user.equals(me, ignoreCase = true)) "You" else s.user) + if (s.finished) "  ·  100%" else ""
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -800,6 +858,14 @@ fun ContractDetails(
                         fontWeight = FontWeight.Bold,
                     )
                 }
+                if (contract.wonEarly) {
+                    Text(
+                        "WON EARLY  ·  ${if (contract.wonBy.equals(me, ignoreCase = true)) "You" else contract.wonBy} finished the game on ${Contracts.dateTime(contract.wonAt)}",
+                        color = Contracts.Gold,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 if (contract.finished && leader != null) {
                     Text(
                         "${if (leader.user.equals(me, ignoreCase = true)) "You win" else "${leader.user} wins"}: ${contract.reward.ifBlank { "bragging rights" }}",
@@ -811,9 +877,11 @@ fun ContractDetails(
                 val unit = standings.firstOrNull()?.unit
                 Text(
                     if (unit == "milestones") {
-                        "Counts this game's progression and win achievements earned during the contract."
+                        "Counts this game's progression and win achievements earned during the contract. " +
+                            "First to 100% (achievements from before count toward that) wins on the spot."
                     } else {
-                        "This game's set doesn't mark progression achievements, so it counts points earned during the contract."
+                        "This game's set doesn't mark progression achievements, so it counts points earned during the contract. " +
+                            "First to unlock everything (achievements from before count toward that) wins on the spot."
                     },
                     color = RommSignInActivity.Quiet,
                     fontSize = 12.sp,

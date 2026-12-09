@@ -1298,6 +1298,7 @@ class GameDetailActivity : ComponentActivity() {
             if (key == null) return@LaunchedEffect
             while (true) {
                 standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, c) }.getOrNull() } ?: standings
+                standings?.let { st -> withContext(Dispatchers.IO) { Contracts.checkFinish(this@GameDetailActivity, c, st) } }
                 kotlinx.coroutines.delay(30_000)
             }
         }
