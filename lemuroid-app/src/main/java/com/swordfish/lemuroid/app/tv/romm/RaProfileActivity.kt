@@ -693,30 +693,37 @@ class RaProfileActivity : ComponentActivity() {
             }
         }
         val c = current
+        // Someone already has progress: shown before accepting
+        var headStart by remember(contract.collectionId) { mutableStateOf<Map<String, Contracts.Progress>?>(null) }
+        var acceptAnyway by remember(contract.collectionId) { mutableStateOf(false) }
 
         fun answer(accept: Boolean) {
             if (busy) return
             busy = true
             scope.launch {
+                var mine: Contracts.Progress? = null
                 if (accept) {
-                    // Nobody may have a head start: check you and everyone already in
+                    // Check whether anyone already has progress: if so, show it and ask first
                     val found =
                         withContext(Dispatchers.IO) {
-                            runCatching { Contracts.priorProgress(key, c.raGameId, listOf(user) + c.participants) }
+                            runCatching { Contracts.startingProgress(key, c.raGameId, listOf(user) + c.participants) }
                         }
-                    val problem =
-                        when {
-                            found.isFailure -> "Couldn't check everyone's progress on RetroAchievements. Try again."
-                            found.getOrThrow().isNotEmpty() -> Contracts.priorProgressMessage(c.game, found.getOrThrow(), user)
-                            else -> null
-                        }
-                    if (problem != null) {
-                        status = problem
+                    val progress = found.getOrNull()
+                    if (progress == null) {
+                        status = "Couldn't check everyone's progress on RetroAchievements. Try again."
+                        busy = false
+                        return@launch
+                    }
+                    mine = progress.entries.firstOrNull { it.key.equals(user, ignoreCase = true) }?.value
+                    if (!acceptAnyway && progress.values.any { !it.fresh }) {
+                        headStart = progress
                         busy = false
                         return@launch
                     }
                 }
-                withContext(Dispatchers.IO) { runCatching { Contracts.answer(this@RaProfileActivity, c, user, accept) } }
+                acceptAnyway = false
+                headStart = null
+                withContext(Dispatchers.IO) { runCatching { Contracts.answer(this@RaProfileActivity, c, user, accept, mine) } }
                     .onSuccess {
                         status = null
                         refresh++
@@ -790,6 +797,44 @@ class RaProfileActivity : ComponentActivity() {
             }
         }
 
+        // Someone has a head start: show where everyone is, then accept anyway or decline
+        headStart?.let { progress ->
+            val go = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { go.requestFocus() } }
+            androidx.compose.ui.window.Dialog(onDismissRequest = { headStart = null }) {
+                Column(
+                    Modifier
+                        .width(600.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Ground)
+                        .border(2.dp, Contracts.Gold, RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Heads up: someone has a head start", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    StartingProgressList(progress, user)
+                    Text(
+                        "Achievements already earned don't count again, so only new unlocks during the contract score. " +
+                            "Someone further along may still know the game better.",
+                        color = Quiet,
+                        fontSize = 13.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Chip("Accept anyway", gold = true, highlight = true, modifier = Modifier.focusRequester(go)) {
+                            headStart = null
+                            acceptAnyway = true
+                            answer(true)
+                        }
+                        Chip("Decline") {
+                            headStart = null
+                            answer(false)
+                        }
+                        Chip("Back") { headStart = null }
+                    }
+                }
+            }
+        }
+
         // Calling it off early
         if (confirmCancel) {
             val keep = remember { FocusRequester() }
@@ -836,6 +881,31 @@ class RaProfileActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** Each person's progress in the game: "You: 12 of 70 achievements (45 of 400 points)". */
+    @Composable
+    private fun StartingProgressList(
+        progress: Map<String, Contracts.Progress>,
+        user: String,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            progress.forEach { (who, p) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (who.equals(user, ignoreCase = true)) "You" else who,
+                        color = TextColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(160.dp),
+                    )
+                    Text(p.describe(), color = if (p.fresh) Lime else Contracts.Gold, fontSize = 15.sp)
+                }
+                if (p.total > 0) {
+                    Box(Modifier.padding(start = 160.dp).width(260.dp)) { ContractBar(p.earned.toFloat() / p.total, !p.fresh) }
                 }
             }
         }
@@ -1076,6 +1146,8 @@ class RaProfileActivity : ComponentActivity() {
         var customCount by remember { mutableStateOf("") }
         var customUnit by remember { mutableStateOf(Contracts.DAY) }
         var needsSignIn by remember { mutableStateOf(false) }
+        var startProgress by remember { mutableStateOf<Map<String, Contracts.Progress>>(emptyMap()) }
+        var headStartWarning by remember { mutableStateOf(false) }
         var reward by remember { mutableStateOf("") }
         var status by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
@@ -1103,6 +1175,7 @@ class RaProfileActivity : ComponentActivity() {
                                 cover = pick.game.coverFrontUrl,
                                 durationMillis = duration,
                                 reward = reward.trim().ifBlank { "Loser buys the next round" },
+                                starting = startProgress,
                             )
                         }
                     }
@@ -1191,6 +1264,42 @@ class RaProfileActivity : ComponentActivity() {
                 }
                 // ---- game
                 1 -> {
+                    if (headStartWarning && picked != null) {
+                        item {
+                            val go = remember { FocusRequester() }
+                            LaunchedEffect(Unit) { runCatching { go.requestFocus() } }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Contracts.GoldInk)
+                                    .border(2.dp, Contracts.Gold, RoundedCornerShape(14.dp))
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("Heads up: someone has a head start in ${picked?.game?.title}", color = TextColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                StartingProgressList(startProgress, user)
+                                Text(
+                                    "Achievements already earned don't count again, so only new unlocks during the contract score. " +
+                                        "Everyone you invite sees this too before they accept.",
+                                    color = Quiet,
+                                    fontSize = 13.sp,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Chip("Continue with this game", gold = true, highlight = true, modifier = Modifier.focusRequester(go)) {
+                                        headStartWarning = false
+                                        step = 2
+                                    }
+                                    Chip("Choose a different game") {
+                                        headStartWarning = false
+                                        picked = null
+                                        raGame = null
+                                        startProgress = emptyMap()
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Field(query, { query = it }, "Search your library", Modifier.width(420.dp).focusRequester(first))
@@ -1222,20 +1331,20 @@ class RaProfileActivity : ComponentActivity() {
                                         if (ra == null) {
                                             null
                                         } else {
-                                            status = "Checking that everyone is starting ${pick.game.title} fresh…"
-                                            withContext(Dispatchers.IO) { runCatching { Contracts.priorProgress(key, ra, listOf(user) + people) } }
+                                            status = "Checking everyone's progress in ${pick.game.title}…"
+                                            withContext(Dispatchers.IO) { runCatching { Contracts.startingProgress(key, ra, listOf(user) + people) } }
                                         }
                                     if (ra == null) {
                                         status = "${pick.game.title} has no RetroAchievements set, so progress can't be tracked. Pick another game."
                                     } else if (found == null || found.isFailure) {
                                         status = "Couldn't check everyone's progress in ${pick.game.title} on RetroAchievements. Try again."
-                                    } else if (found.getOrThrow().isNotEmpty()) {
-                                        status = Contracts.priorProgressMessage(pick.game.title, found.getOrThrow(), user)
                                     } else {
                                         status = null
                                         picked = pick
                                         raGame = ra to (detail?.platformName ?: "")
-                                        step = 2
+                                        startProgress = found.getOrThrow()
+                                        // Someone has a head start: show it and let them decide
+                                        if (startProgress.values.any { !it.fresh }) headStartWarning = true else step = 2
                                     }
                                     busy = false
                                 }

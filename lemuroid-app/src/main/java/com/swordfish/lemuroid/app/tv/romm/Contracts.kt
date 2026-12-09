@@ -82,7 +82,11 @@ object Contracts {
         /** Who marked the payout as paid, and when. */
         val paidBy: String? = null,
         val paidAt: Long = 0L,
+        /** Each player's progress in the game when they signed up (lowercase username). */
+        val starting: Map<String, Progress> = emptyMap(),
     ) {
+        fun startingOf(user: String?) = user?.let { starting[it.lowercase()] }
+
         val cancelled get() = cancelledBy != null
         val paid get() = paidBy != null
 
@@ -160,6 +164,10 @@ object Contracts {
         val created = o.optLong("created", o.optLong("start"))
         val cancelledBy = o.optString("cancelledBy").ifBlank { null }
         val paidBy = o.optString("paidBy").ifBlank { null }
+        val starting =
+            o.optJSONObject("starting")?.let { a ->
+                a.keys().asSequence().associateWith { k -> Progress.from(a.getJSONObject(k)) }
+            }.orEmpty()
         val answers =
             o.optJSONObject("answers")?.let { a ->
                 a.keys().asSequence().associateWith { k -> a.getJSONObject(k).let { Answer(it.getBoolean("accept"), it.getLong("at")) } }
@@ -182,6 +190,7 @@ object Contracts {
             cancelledAt = o.optLong("cancelledAt"),
             paidBy = paidBy,
             paidAt = o.optLong("paidAt"),
+            starting = starting,
         )
     }
 
@@ -198,6 +207,7 @@ object Contracts {
             .put("created", c.created)
             .put("duration", c.duration)
             .put("reward", c.reward)
+            .put("starting", JSONObject().apply { c.starting.forEach { (k, v) -> put(k, v.toJson()) } })
 
     private fun cacheFile(context: Context) = File(context.applicationContext.filesDir, "contracts.json")
 
@@ -259,6 +269,7 @@ object Contracts {
                 var cancelledAt = 0L
                 var paidBy: String? = null
                 var paidAt = 0L
+                val starting = c.starting.toMutableMap()
                 // Notes come newest first, so someone's latest answer wins
                 notesByRom[c.romId].orEmpty().forEach { note ->
                     val at = note.content.indexOf(MARKER)
@@ -289,8 +300,10 @@ object Contracts {
                     if (c.invited.none { it.equals(user, ignoreCase = true) }) return@forEach
                     val time = noteTime(note.createdAt) ?: return@forEach
                     answers[user] = Answer(o.optString("answer") == "accept", time)
+                    // Their progress when they accepted
+                    o.optJSONObject("progress")?.let { starting[user] = Progress.from(it) }
                 }
-                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt)
+                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt, starting = starting)
             }
         saveCache(context, contracts)
         return contracts
@@ -336,29 +349,32 @@ object Contracts {
             .sortedBy { if (it.active) 0 else 1 }
             .firstOrNull()
 
+    /** Someone's progress in the game before the contract: achievements and points already earned. */
+    data class Progress(val earned: Int, val total: Int, val points: Int, val totalPoints: Int) {
+        val fresh get() = earned == 0
+
+        fun describe() = if (fresh) "Fresh start" else "$earned of $total achievements ($points of $totalPoints points)"
+
+        fun toJson(): JSONObject = JSONObject().put("earned", earned).put("total", total).put("points", points).put("totalPoints", totalPoints)
+
+        companion object {
+            fun from(o: JSONObject) = Progress(o.optInt("earned"), o.optInt("total"), o.optInt("points"), o.optInt("totalPoints"))
+        }
+    }
+
     /**
-     * Everyone must start fresh: a contract can't be made (or accepted) while someone already has achievements in the
-     * game, or the one halfway through would be racing someone just starting. Returns who has how many. Blocking.
+     * Where everyone stands in the game right now. Someone with progress already has a head start (and can't earn
+     * those achievements again), so the app warns before creating or accepting. Blocking.
      */
-    fun priorProgress(
+    fun startingProgress(
         key: String,
         raGameId: Int,
         users: List<String>,
-    ): Map<String, Int> =
-        users.distinctBy { it.lowercase() }.associateWith { u -> RaWeb.game(key, u, raGameId).earned }.filterValues { it > 0 }
-
-    fun priorProgressMessage(
-        game: String,
-        found: Map<String, Int>,
-        me: String?,
-    ): String {
-        val who =
-            found.entries.joinToString(", ") { (u, n) ->
-                (if (u.equals(me, ignoreCase = true)) "you have" else "$u has") + " $n achievement${if (n == 1) "" else "s"}"
-            }
-        return "Everyone has to start $game fresh, but $who in it already. Pick a game nobody has played yet, or reset " +
-            "that game's progress on retroachievements.org (on the game's page, under your progress) and try again."
-    }
+    ): Map<String, Progress> =
+        users.distinctBy { it.lowercase() }.associateWith { u ->
+            val g = RaWeb.game(key, u, raGameId)
+            Progress(g.earned, g.achievements.size, g.earnedPoints, g.points)
+        }
 
     class CreateException(message: String, val needsSignIn: Boolean = false) : Exception(message)
 
@@ -374,9 +390,14 @@ object Contracts {
         cover: String?,
         durationMillis: Long,
         reward: String,
+        starting: Map<String, Progress> = emptyMap(),
     ): Contract {
         val everyone = (listOf(creator) + players).distinctBy { it.lowercase() }
-        val draft = Contract(0, "", creator, everyone, romId, raGameId, game, platform, cover, System.currentTimeMillis(), durationMillis, reward)
+        val draft =
+            Contract(
+                0, "", creator, everyone, romId, raGameId, game, platform, cover, System.currentTimeMillis(), durationMillis, reward,
+                starting = starting.mapKeys { it.key.lowercase() },
+            )
         val summary =
             "RomM TV contract: ${everyone.joinToString(" vs ")} in $game.\n" +
                 "Runs ${durationName(durationMillis)} from when everyone has accepted.\n" +
@@ -405,8 +426,10 @@ object Contracts {
         contract: Contract,
         user: String,
         accept: Boolean,
+        progress: Progress? = null,
     ) {
         val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", if (accept) "accept" else "decline")
+        progress?.let { data.put("progress", it.toJson()) }
         RommClient(RommSession(context)).createRomNote(
             contract.romId,
             title = if (accept) "$user accepted a contract" else "$user declined a contract",
@@ -718,6 +741,28 @@ fun ContractDetails(
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
+        }
+
+        // Where everyone started
+        val startingRows = (if (contract.started) contract.participants else contract.players).mapNotNull { u -> contract.startingOf(u)?.let { u to it } }
+        if (startingRows.isNotEmpty()) {
+            Text("STARTING PROGRESS", color = RommSignInActivity.Quiet, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (startingRows.all { it.second.fresh }) {
+                Text("Everyone started fresh.", color = RommSignInActivity.TextColor, fontSize = 14.sp)
+            } else {
+                startingRows.forEach { (u, p) ->
+                    Text(
+                        "${if (u.equals(me, ignoreCase = true)) "You" else u}: ${p.describe()}" + if (p.fresh) "" else "  ·  head start",
+                        color = if (p.fresh) RommSignInActivity.TextColor else Contracts.Gold,
+                        fontSize = 14.sp,
+                    )
+                }
+                Text(
+                    "Achievements earned before the contract don't count again; only new unlocks during it do.",
+                    color = RommSignInActivity.Quiet,
+                    fontSize = 12.sp,
+                )
+            }
         }
 
         // Progress
