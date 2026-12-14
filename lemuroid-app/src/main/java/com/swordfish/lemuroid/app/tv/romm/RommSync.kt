@@ -268,7 +268,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         val local = saveFile(game)
         val incoming = File(local.parentFile, local.name + ".incoming")
         client.downloadSave(save.id, incoming)
-        install(local, incoming)
+        install(game, local, incoming)
         runCatching { client.confirmDownloaded(save.id, device, md5(local)) }
     }
 
@@ -360,17 +360,24 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
     // ---- the TV's save file
 
     fun saveFile(game: Game): File =
-        File(DirectoriesManager(appContext).getSavesDirectory(), "${game.fileName.substringBeforeLast(".")}.srm")
+        if (GameCubeSaves.isGameCube(game)) {
+            // GameCube: the game's memory card saves, packed into one file (see GameCubeSaves)
+            File(DirectoriesManager(appContext).getSavesDirectory(), "romm-gc/${game.fileName.substringBeforeLast(".")}.gcsave.zip").also { it.parentFile?.mkdirs() }
+        } else {
+            File(DirectoriesManager(appContext).getSavesDirectory(), "${game.fileName.substringBeforeLast(".")}.srm")
+        }
 
     private fun localSave(
         game: Game,
         info: RommRomDetail,
     ): RommLocalSave? {
         val file = saveFile(game)
+        val gameCube = GameCubeSaves.isGameCube(game)
+        if (gameCube && !runCatching { GameCubeSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
         if (!file.exists() || file.length() == 0L) return null
         return RommLocalSave(
             romId = info.id,
-            fileName = "${info.title.take(80)}.srm".replace('/', '-'),
+            fileName = "${info.title.take(80)}.${if (gameCube) "gcsave.zip" else "srm"}".replace('/', '-'),
             slot = SLOT,
             emulator = cores(info).first(),
             md5 = md5(file),
@@ -389,12 +396,13 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         val local = saveFile(game)
         val incoming = File(local.parentFile, local.name + ".incoming")
         client.downloadSaveForDevice(saveId, device, sessionId, incoming)
-        install(local, incoming)
+        install(game, local, incoming)
         client.confirmDownloaded(saveId, device, md5(local))
     }
 
     /** Puts a downloaded save in place. The TV's previous save is kept beside it as .bak. */
     private fun install(
+        game: Game,
         local: File,
         incoming: File,
     ) {
@@ -406,6 +414,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         if (local.exists()) local.copyTo(File(local.parentFile, local.name + ".bak"), overwrite = true)
         incoming.copyTo(local, overwrite = true)
         incoming.delete()
+        // GameCube: the bundle's saves go back into Dolphin's memory card folder
+        if (GameCubeSaves.isGameCube(game)) GameCubeSaves.unpack(appContext, local)
     }
 
     companion object {
@@ -454,6 +464,10 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 "wonderswan" to listOf("mednafen_wswan"),
                 "wonderswan-color" to listOf("mednafen_wswan"),
                 "arcade" to listOf("fbneo"),
+                // Not in RomM's web player; saves are filed under the emulator the app uses
+                "ngc" to listOf("dolphin"),
+                "gamecube" to listOf("dolphin"),
+                "gc" to listOf("dolphin"),
                 "neogeoaes" to listOf("fbneo"),
                 "neogeomvs" to listOf("fbneo"),
             )
