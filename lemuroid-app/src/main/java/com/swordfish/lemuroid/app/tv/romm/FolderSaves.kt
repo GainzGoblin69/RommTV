@@ -14,14 +14,17 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * GameCube and Wii saves for RomM sync (both run in Dolphin, which doesn't use a single save file per game).
+ * GameCube, Wii and 3DS saves for RomM sync: their emulators keep saves in folders, not one save file per game.
+ *
+ * 3DS: Citra keeps a copy of the 3DS's SD card in saves/Citra/sdmc. A game's saves are in title/<id>/data, plus
+ * extdata/00000000/<id> for games that keep extra data (towns, StreetPass); the id comes from the .3ds file.
  *
  * GameCube: Dolphin keeps its memory card as a folder of .gci files, one per save, under
  * saves/User/GC/<region>/Card A. A game's own saves are the .gci files whose header carries the game's code
  * (the first four letters of its disc ID). They're packed into one zip, so RomM syncs them like any other
  * game's save, and unpacked back into the card folder when a newer copy comes from RomM.
  */
-object DolphinSaves {
+object FolderSaves {
     private const val PREFS = "gamecube_saves"
 
     /** A fixed time for zip entries, so the same saves always make the same zip (and RomM sees no change). */
@@ -31,8 +34,30 @@ object DolphinSaves {
 
     fun isWii(game: Game) = game.systemId == SystemID.WII.dbname
 
+    fun is3ds(game: Game) = game.systemId == SystemID.NINTENDO_3DS.dbname
+
     /** Games whose saves are handled here instead of as one save file. */
-    fun handles(game: Game) = isGameCube(game) || isWii(game)
+    fun handles(game: Game) = isGameCube(game) || isWii(game) || is3ds(game)
+
+    /** Citra's SD card, where 3DS saves live (it uses all-zero console ids). */
+    private fun sdRoot(context: Context) =
+        File(
+            DirectoriesManager(context.applicationContext).getSavesDirectory(),
+            "Citra/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000",
+        )
+
+    /** A 3DS game's save folder and extra data folder (titleId: 16 hex digits, e.g. 0004000000086300). */
+    private fun threeDsSaves(
+        context: Context,
+        titleId: String,
+    ): List<File> {
+        val high = titleId.substring(0, 8)
+        val low = titleId.substring(8)
+        val extdata = "%08x".format(low.toLong(16) shr 8)
+        return listOf(File(sdRoot(context), "title/$high/$low/data"), File(sdRoot(context), "extdata/00000000/$extdata"))
+            .filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
+    }
 
     private fun cardRoot(context: Context) = File(DirectoriesManager(context.applicationContext).getSavesDirectory(), "User/GC")
 
@@ -43,7 +68,11 @@ object DolphinSaves {
     private fun rootFor(
         context: Context,
         game: Game,
-    ) = if (isWii(game)) wiiRoot(context) else cardRoot(context)
+    ) = when {
+        is3ds(game) -> sdRoot(context)
+        isWii(game) -> wiiRoot(context)
+        else -> cardRoot(context)
+    }
 
     /**
      * A Wii game's save folders: its code as hex (RMGE -> 524d4745) under disc titles (00010000), and under
@@ -69,7 +98,7 @@ object DolphinSaves {
         prefs.getString(game.fileUri, null)?.let { return it }
         val romId = RommSync.romId(game) ?: return null
         val file = RommGameFiles(context).primaryFile(romId) ?: return null
-        val code = runCatching { readCode(file) }.onFailure { Timber.w(it, "Couldn't read the disc ID") }.getOrNull()
+        val code = runCatching { if (is3ds(game)) readTitleId(file) else readCode(file) }.onFailure { Timber.w(it, "Couldn't read the disc ID") }.getOrNull()
         if (code != null) prefs.edit().putString(game.fileUri, code).apply()
         return code
     }
@@ -100,7 +129,12 @@ object DolphinSaves {
     ): Boolean {
         val code = gameCode(context, game) ?: return false.also { bundle.delete() }
         val root = rootFor(context, game)
-        val files = (if (isWii(game)) wiiSaves(context, code) else saves(context, code)).sortedBy { it.relativeTo(root).path }
+        val files =
+            when {
+                is3ds(game) -> threeDsSaves(context, code)
+                isWii(game) -> wiiSaves(context, code)
+                else -> saves(context, code)
+            }.sortedBy { it.relativeTo(root).path }
         if (files.isEmpty()) {
             bundle.delete()
             return false
@@ -132,6 +166,7 @@ object DolphinSaves {
         bundle: File,
     ) {
         val wii = isWii(game)
+        val threeDs = is3ds(game)
         val root = rootFor(context, game)
         val rootPath = root.canonicalPath + File.separator
         ZipInputStream(bundle.inputStream().buffered()).use { zip ->
@@ -139,8 +174,13 @@ object DolphinSaves {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
                 // GameCube bundles hold only memory card saves; Wii bundles only a game's save folder
-                if (!wii && !entry.name.endsWith(".gci", true)) continue
-                if (wii && !Regex("^title/0001000[04]/[0-9a-f]{8}/data/.+").matches(entry.name)) continue
+                val allowed =
+                    when {
+                        threeDs -> Regex("^(title/[0-9a-f]{8}/[0-9a-f]{8}/data|extdata/00000000/[0-9a-f]{8})/.+").matches(entry.name)
+                        wii -> Regex("^title/0001000[04]/[0-9a-f]{8}/data/.+").matches(entry.name)
+                        else -> entry.name.endsWith(".gci", true)
+                    }
+                if (!allowed) continue
                 val dest = File(root, entry.name)
                 // Nothing may land outside the card folders
                 if (!dest.canonicalPath.startsWith(rootPath)) continue
@@ -150,6 +190,29 @@ object DolphinSaves {
             }
         }
     }
+
+    // ---- the 3DS title id, from a .3ds (NCSD) file: its first partition's NCCH header
+
+    private fun readTitleId(file: File): String? =
+        RandomAccessFile(file, "r").use { raf ->
+            fun le(
+                bytes: ByteArray,
+                at: Int,
+                n: Int,
+            ): Long = (0 until n).fold(0L) { acc, i -> acc or ((bytes[at + i].toLong() and 0xFF) shl (8 * i)) }
+            val ncsd = readAt(raf, 0, 0x200) ?: return null
+            val id: Long? =
+                if (String(ncsd, 0x100, 4, Charsets.US_ASCII) == "NCSD") {
+                    val partition = le(ncsd, 0x120, 4) * 0x200
+                    val ncch = readAt(raf, partition, 0x200)
+                    if (ncch != null && String(ncch, 0x100, 4, Charsets.US_ASCII) == "NCCH") le(ncch, 0x118, 8) else le(ncsd, 0x108, 8)
+                } else if (String(ncsd, 0x100, 4, Charsets.US_ASCII) == "NCCH") {
+                    le(ncsd, 0x118, 8)
+                } else {
+                    null
+                }
+            id?.takeIf { it != 0L }?.let { "%016x".format(it) }
+        }
 
     // ---- the disc ID, from any of the formats the app plays
 
