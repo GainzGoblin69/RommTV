@@ -360,8 +360,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
     // ---- the TV's save file
 
     fun saveFile(game: Game): File =
-        if (DolphinSaves.handles(game)) {
-            // GameCube and Wii: the game's saves, packed into one file (see DolphinSaves)
+        if (FolderSaves.handles(game)) {
+            // GameCube, Wii and 3DS: the game's saves, packed into one file (see FolderSaves)
             File(DirectoriesManager(appContext).getSavesDirectory(), "romm-gc/${game.fileName.substringBeforeLast(".")}.gcsave.zip").also { it.parentFile?.mkdirs() }
         } else {
             File(DirectoriesManager(appContext).getSavesDirectory(), "${game.fileName.substringBeforeLast(".")}.srm")
@@ -372,8 +372,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         info: RommRomDetail,
     ): RommLocalSave? {
         val file = saveFile(game)
-        val gameCube = DolphinSaves.handles(game)
-        if (gameCube && !runCatching { DolphinSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
+        val gameCube = FolderSaves.handles(game)
+        if (gameCube && !runCatching { FolderSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
         if (!file.exists() || file.length() == 0L) return null
         return RommLocalSave(
             romId = info.id,
@@ -415,7 +415,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         incoming.copyTo(local, overwrite = true)
         incoming.delete()
         // GameCube and Wii: the bundle's saves go back where Dolphin looks for them
-        if (DolphinSaves.handles(game)) DolphinSaves.unpack(appContext, game, local)
+        if (FolderSaves.handles(game)) FolderSaves.unpack(appContext, game, local)
     }
 
     companion object {
@@ -469,6 +469,9 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 "gamecube" to listOf("dolphin"),
                 "gc" to listOf("dolphin"),
                 "wii" to listOf("dolphin"),
+                "3ds" to listOf("citra"),
+                "n3ds" to listOf("citra"),
+                "new-nintendo-3ds" to listOf("citra"),
                 "neogeoaes" to listOf("fbneo"),
                 "neogeomvs" to listOf("fbneo"),
             )
