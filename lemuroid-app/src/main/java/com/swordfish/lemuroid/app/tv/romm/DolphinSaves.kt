@@ -14,12 +14,14 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * GameCube saves for RomM sync. Dolphin keeps its memory card as a folder of .gci files, one per save, under
+ * GameCube and Wii saves for RomM sync (both run in Dolphin, which doesn't use a single save file per game).
+ *
+ * GameCube: Dolphin keeps its memory card as a folder of .gci files, one per save, under
  * saves/User/GC/<region>/Card A. A game's own saves are the .gci files whose header carries the game's code
  * (the first four letters of its disc ID). They're packed into one zip, so RomM syncs them like any other
  * game's save, and unpacked back into the card folder when a newer copy comes from RomM.
  */
-object GameCubeSaves {
+object DolphinSaves {
     private const val PREFS = "gamecube_saves"
 
     /** A fixed time for zip entries, so the same saves always make the same zip (and RomM sees no change). */
@@ -27,7 +29,36 @@ object GameCubeSaves {
 
     fun isGameCube(game: Game) = game.systemId == SystemID.GAMECUBE.dbname
 
+    fun isWii(game: Game) = game.systemId == SystemID.WII.dbname
+
+    /** Games whose saves are handled here instead of as one save file. */
+    fun handles(game: Game) = isGameCube(game) || isWii(game)
+
     private fun cardRoot(context: Context) = File(DirectoriesManager(context.applicationContext).getSavesDirectory(), "User/GC")
+
+    /** Dolphin's Wii system memory: saves are in title/<type>/<game code in hex>/data. */
+    private fun wiiRoot(context: Context) = File(DirectoriesManager(context.applicationContext).getSavesDirectory(), "User/Wii")
+
+    /** Where a game's saves are packed from and unpacked to. */
+    private fun rootFor(
+        context: Context,
+        game: Game,
+    ) = if (isWii(game)) wiiRoot(context) else cardRoot(context)
+
+    /**
+     * A Wii game's save folders: its code as hex (RMGE -> 524d4745) under disc titles (00010000), and under
+     * 00010004 for the few games that install a channel.
+     */
+    private fun wiiSaves(
+        context: Context,
+        code: String,
+    ): List<File> {
+        val hex = code.toByteArray(Charsets.US_ASCII).joinToString("") { "%02x".format(it) }
+        return listOf("00010000", "00010004")
+            .map { File(wiiRoot(context), "title/$it/$hex/data") }
+            .filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
+    }
 
     /** The game's four-letter code, read from its disc (remembered after the first time). */
     fun gameCode(
@@ -38,7 +69,7 @@ object GameCubeSaves {
         prefs.getString(game.fileUri, null)?.let { return it }
         val romId = RommSync.romId(game) ?: return null
         val file = RommGameFiles(context).primaryFile(romId) ?: return null
-        val code = runCatching { readCode(file) }.onFailure { Timber.w(it, "Couldn't read the GameCube disc ID") }.getOrNull()
+        val code = runCatching { readCode(file) }.onFailure { Timber.w(it, "Couldn't read the disc ID") }.getOrNull()
         if (code != null) prefs.edit().putString(game.fileUri, code).apply()
         return code
     }
@@ -68,8 +99,8 @@ object GameCubeSaves {
         bundle: File,
     ): Boolean {
         val code = gameCode(context, game) ?: return false.also { bundle.delete() }
-        val root = cardRoot(context)
-        val files = saves(context, code).sortedBy { it.relativeTo(root).path }
+        val root = rootFor(context, game)
+        val files = (if (isWii(game)) wiiSaves(context, code) else saves(context, code)).sortedBy { it.relativeTo(root).path }
         if (files.isEmpty()) {
             bundle.delete()
             return false
@@ -94,17 +125,22 @@ object GameCubeSaves {
         return true
     }
 
-    /** Puts saves from a RomM bundle back into the memory card folders (overwriting this game's older copies). */
+    /** Puts saves from a RomM bundle back where Dolphin looks for them (overwriting this game's older copies). */
     fun unpack(
         context: Context,
+        game: Game,
         bundle: File,
     ) {
-        val root = cardRoot(context)
+        val wii = isWii(game)
+        val root = rootFor(context, game)
         val rootPath = root.canonicalPath + File.separator
         ZipInputStream(bundle.inputStream().buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.isDirectory || !entry.name.endsWith(".gci", true)) continue
+                if (entry.isDirectory) continue
+                // GameCube bundles hold only memory card saves; Wii bundles only a game's save folder
+                if (!wii && !entry.name.endsWith(".gci", true)) continue
+                if (wii && !Regex("^title/0001000[04]/[0-9a-f]{8}/data/.+").matches(entry.name)) continue
                 val dest = File(root, entry.name)
                 // Nothing may land outside the card folders
                 if (!dest.canonicalPath.startsWith(rootPath)) continue
@@ -118,6 +154,7 @@ object GameCubeSaves {
     // ---- the disc ID, from any of the formats the app plays
 
     private val GC_MAGIC = byteArrayOf(0xC2.toByte(), 0x33, 0x9F.toByte(), 0x3D)
+    private val WII_MAGIC = byteArrayOf(0x5D, 0x1C, 0x9E.toByte(), 0xA3.toByte())
 
     private fun readCode(file: File): String? =
         RandomAccessFile(file, "r").use { raf ->
@@ -126,12 +163,16 @@ object GameCubeSaves {
             val header =
                 when {
                     text == "CISO" -> readAt(raf, 0x8000, 0x20)
+                    // WBFS: the disc's header copy starts at the second drive sector (sector size: 2^byte 8)
+                    text == "WBFS" -> readAt(raf, 8, 1)?.let { shift -> readAt(raf, 1L shl (shift[0].toInt() and 0x1F), 0x20) }
                     text.startsWith("WIA") || text.startsWith("RVZ") -> readAt(raf, 0x58, 0x20)
                     // GCZ: compressed blocks; the disc header is at the start of the first one
                     magic.contentEquals(byteArrayOf(0x01, 0xC0.toByte(), 0x0B, 0xB1.toByte())) -> gczHeader(raf)
                     else -> readAt(raf, 0, 0x20)
                 } ?: return null
-            if (!header.copyOfRange(0x1C, 0x20).contentEquals(GC_MAGIC)) return null
+            val isGc = header.copyOfRange(0x1C, 0x20).contentEquals(GC_MAGIC)
+            val isWii = header.copyOfRange(0x18, 0x1C).contentEquals(WII_MAGIC)
+            if (!isGc && !isWii) return null
             String(header, 0, 4, Charsets.US_ASCII).takeIf { code -> code.all { it.isLetterOrDigit() } }
         }
 
