@@ -77,6 +77,12 @@ class RommGameFiles(context: Context) {
     private fun findReady(romId: Int): File? =
         storages().map { File(it.root, romId.toString()) }.firstOrNull { File(it, READY_MARKER).exists() }
 
+    /** The downloaded game's main file (the one that's started), or null if it isn't downloaded. */
+    fun primaryFile(romId: Int): File? =
+        findReady(romId)?.let { dir ->
+            File(dir, File(dir, READY_MARKER).readText().trim()).takeIf { it.isFile && it.length() > 0 }
+        }
+
     fun isOnUsb(romId: Int): Boolean = usbStorage?.let { File(File(it.root, romId.toString()), READY_MARKER).exists() } ?: false
 
     /** Returns the file to start the core with (the .cue / .m3u for disc games, else the game itself). */
