@@ -89,6 +89,6 @@ object RommPlatforms {
             slug?.lowercase()?.let { bySlug[it] }
                 ?: fsSlug?.lowercase()?.let { bySlug[it] }
                 ?: return null
-        return if (system in HEAVY && !Device.isPowerful) null else system
+        return if (system in HEAVY && !Device.showsDemandingConsoles) null else system
     }
 }

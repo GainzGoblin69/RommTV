@@ -16,6 +16,13 @@ object Device {
     @Volatile
     private var powerful = false
 
+    /** Set in Settings: show GameCube, Wii and 3DS even when this device doesn't look powerful enough. */
+    @Volatile
+    private var showAll = false
+
+    private const val PREFS = "romm_ui"
+    private const val SHOW_ALL = "show_all_consoles"
+
     fun init(context: Context) {
         val app = context.applicationContext
         val uiMode = (app.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
@@ -30,6 +37,20 @@ object Device {
                 (app.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.getMemoryInfo(it)
             }.totalMem
         powerful = android.os.Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && memory >= 5_500_000_000L
+        showAll = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SHOW_ALL, false)
+    }
+
+    /** Whether GameCube, Wii and 3DS are listed: on powerful devices, or when switched on in Settings. */
+    val showsDemandingConsoles: Boolean get() = powerful || showAll
+
+    val showAllConsoles: Boolean get() = showAll
+
+    fun setShowAllConsoles(
+        context: Context,
+        on: Boolean,
+    ) {
+        showAll = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SHOW_ALL, on).apply()
     }
 
     /** Whether this device can run the heaviest consoles (GameCube, Wii, 3DS). */

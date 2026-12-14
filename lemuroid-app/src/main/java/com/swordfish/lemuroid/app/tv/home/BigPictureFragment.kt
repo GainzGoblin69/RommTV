@@ -141,6 +141,7 @@ class BigPictureFragment : Fragment() {
 
     private var menuSounds by mutableStateOf(true)
     private var secondCompanion by mutableStateOf(true)
+    private var showAllConsoles by mutableStateOf(com.swordfish.lemuroid.lib.romm.Device.showAllConsoles)
     private var secondDual by mutableStateOf(true)
     private var hasSecondScreen by mutableStateOf(false)
 
@@ -1331,6 +1332,23 @@ class BigPictureFragment : Fragment() {
                     },
                 ),
             )
+        }
+        // GameCube, Wii and 3DS are hidden on devices that don't look powerful enough; this shows them anyway
+        if (!com.swordfish.lemuroid.lib.romm.Device.isPowerful) {
+            items +=
+                SettingItem(
+                    "Show all consoles",
+                    if (showAllConsoles) "On: GameCube, Wii and 3DS shown" else "Off: GameCube, Wii and 3DS hidden",
+                    "GameCube, Wii and 3DS are hidden on this device because it doesn't look powerful enough " +
+                        "(they need a 64-bit chip and about 6 GB of memory). Switch this on to list them anyway; they may run " +
+                        "slowly or not start at all, and on a device without a 64-bit chip their emulators can't be installed. " +
+                        "Press to switch; your library syncs again to add or remove them.",
+                ) {
+                    showAllConsoles = !showAllConsoles
+                    com.swordfish.lemuroid.lib.romm.Device.setShowAllConsoles(context, showAllConsoles)
+                    LibraryIndexScheduler.scheduleLibrarySync(context.applicationContext)
+                    Toast.makeText(context, "Syncing your library with RomM…", Toast.LENGTH_SHORT).show()
+                }
         }
         if (!com.swordfish.lemuroid.lib.romm.Device.isTv(context)) {
             items +=
