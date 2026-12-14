@@ -360,8 +360,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
     // ---- the TV's save file
 
     fun saveFile(game: Game): File =
-        if (GameCubeSaves.isGameCube(game)) {
-            // GameCube: the game's memory card saves, packed into one file (see GameCubeSaves)
+        if (DolphinSaves.handles(game)) {
+            // GameCube and Wii: the game's saves, packed into one file (see DolphinSaves)
             File(DirectoriesManager(appContext).getSavesDirectory(), "romm-gc/${game.fileName.substringBeforeLast(".")}.gcsave.zip").also { it.parentFile?.mkdirs() }
         } else {
             File(DirectoriesManager(appContext).getSavesDirectory(), "${game.fileName.substringBeforeLast(".")}.srm")
@@ -372,8 +372,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         info: RommRomDetail,
     ): RommLocalSave? {
         val file = saveFile(game)
-        val gameCube = GameCubeSaves.isGameCube(game)
-        if (gameCube && !runCatching { GameCubeSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
+        val gameCube = DolphinSaves.handles(game)
+        if (gameCube && !runCatching { DolphinSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
         if (!file.exists() || file.length() == 0L) return null
         return RommLocalSave(
             romId = info.id,
@@ -414,8 +414,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         if (local.exists()) local.copyTo(File(local.parentFile, local.name + ".bak"), overwrite = true)
         incoming.copyTo(local, overwrite = true)
         incoming.delete()
-        // GameCube: the bundle's saves go back into Dolphin's memory card folder
-        if (GameCubeSaves.isGameCube(game)) GameCubeSaves.unpack(appContext, local)
+        // GameCube and Wii: the bundle's saves go back where Dolphin looks for them
+        if (DolphinSaves.handles(game)) DolphinSaves.unpack(appContext, game, local)
     }
 
     companion object {
@@ -468,6 +468,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 "ngc" to listOf("dolphin"),
                 "gamecube" to listOf("dolphin"),
                 "gc" to listOf("dolphin"),
+                "wii" to listOf("dolphin"),
                 "neogeoaes" to listOf("fbneo"),
                 "neogeomvs" to listOf("fbneo"),
             )
