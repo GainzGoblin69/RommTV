@@ -93,13 +93,18 @@ class RommSignInActivity : ComponentActivity() {
         server = session.serverUrl.removePrefix("https://")
 
         setContent { Screen() }
-        requestCode()
+        // Signed in before: go straight to a code. First time: ask for the address.
+        if (server.isBlank()) status = NEED_ADDRESS else requestCode()
     }
 
     private fun requestCode() {
         pollJob?.cancel()
         code = null
         qr = null
+        if (server.isBlank()) {
+            status = NEED_ADDRESS
+            return
+        }
         busy = true
         status = "Asking your RomM server for a code…"
         val address = RommSession.normalizeServer(server)
@@ -120,7 +125,7 @@ class RommSignInActivity : ComponentActivity() {
                 val device =
                     result.getOrElse {
                         Timber.e(it, "Device login init failed")
-                        status = "Couldn't reach $address. Check the address and that the ${com.swordfish.lemuroid.lib.romm.Device.word} is online, then choose Get a new code."
+                        status = "Couldn't reach $address. Check the address and that the ${com.swordfish.lemuroid.lib.romm.Device.word} is online, then choose Get a code."
                         return@launch
                     }
                 code = device
@@ -151,7 +156,7 @@ class RommSignInActivity : ComponentActivity() {
                 }
                 RommTokenPoll.SlowDown -> interval += 2000
                 RommTokenPoll.Denied -> {
-                    status = "The request was declined in RomM. Choose Get a new code to try again."
+                    status = "The request was declined in RomM. Choose Get a code to try again."
                     code = null
                     return
                 }
@@ -160,7 +165,7 @@ class RommSignInActivity : ComponentActivity() {
             }
         }
         code = null
-        status = "The code expired. Choose Get a new code."
+        status = "The code expired. Choose Get a code."
     }
 
     private fun makeQr(text: String): Bitmap {
@@ -186,7 +191,8 @@ class RommSignInActivity : ComponentActivity() {
     private fun Screen() {
         val phone = !com.swordfish.lemuroid.lib.romm.Device.isTv(this)
         val buttonFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { buttonFocus.requestFocus() } }
+        val addressFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { (if (server.isBlank()) addressFocus else buttonFocus).requestFocus() } }
 
         Row(
             modifier =
@@ -231,6 +237,7 @@ class RommSignInActivity : ComponentActivity() {
                     value = server,
                     onValueChange = { server = it },
                     label = { Text("Server address") },
+                    placeholder = { Text("romm.example.com", color = Quiet) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { requestCode() }),
@@ -244,10 +251,10 @@ class RommSignInActivity : ComponentActivity() {
                             unfocusedLabelColor = Quiet,
                             cursorColor = Lime,
                         ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(addressFocus),
                 )
                 FocusButton(
-                    text = if (busy) "Please wait…" else "Get a new code",
+                    text = if (busy) "Please wait…" else if (code == null) "Get a code" else "Get a new code",
                     onClick = { if (!busy) requestCode() },
                     modifier = Modifier.focusRequester(buttonFocus),
                 )
@@ -345,6 +352,7 @@ class RommSignInActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val NEED_ADDRESS = "Type your RomM server's address, then choose Get a code."
         val Ground = Color(0xFF0D1117)
         val Panel = Color(0xFF161C26)
         val Line = Color(0xFF2A3444)

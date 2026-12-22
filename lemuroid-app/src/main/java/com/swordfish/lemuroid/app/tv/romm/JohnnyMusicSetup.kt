@@ -8,14 +8,15 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
-/** The hidden set-up for Johnny Music: the folder's address (already filled in) and its password. */
+/** The hidden set-up for Johnny Music: the folder's address (filled in when the menu music is set up) and its password. */
 object JohnnyMusicSetup {
     fun show(activity: Activity) {
         val saved = JohnnyMusic.config(activity)
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
         val address =
             EditText(activity).apply {
-                setText(saved?.url ?: JohnnyMusic.DEFAULT_URL)
+                hint = "https://music.example.com/johnny/"
+                setText(saved?.url ?: JohnnyMusic.suggestedUrl(activity))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 setSingleLine()
             }

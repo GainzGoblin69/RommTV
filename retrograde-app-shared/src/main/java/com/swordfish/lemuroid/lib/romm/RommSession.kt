@@ -14,8 +14,9 @@ class RommSession(context: Context) {
     private fun prefs(): SharedPreferences =
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** The server you signed in to, or "" if none has been entered yet. */
     var serverUrl: String
-        get() = prefs().getString(KEY_SERVER, null) ?: DEFAULT_SERVER
+        get() = prefs().getString(KEY_SERVER, null).orEmpty()
         set(value) = prefs().edit().putString(KEY_SERVER, normalizeServer(value)).apply()
 
     val token: String?
@@ -64,11 +65,9 @@ class RommSession(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_CLIENT_ID = "client_id"
 
-        const val DEFAULT_SERVER = "https://romm.example.com"
-
         fun normalizeServer(value: String): String {
             var s = value.trim().trimEnd('/')
-            if (s.isEmpty()) return DEFAULT_SERVER
+            if (s.isEmpty()) return ""
             if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://$s"
             return s
         }

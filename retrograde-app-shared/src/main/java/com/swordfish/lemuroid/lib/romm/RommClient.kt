@@ -1,7 +1,7 @@
 package com.swordfish.lemuroid.lib.romm
 
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -173,13 +173,16 @@ sealed class RommTokenPoll {
 
 /** Plain blocking calls to the RomM 5.x API. Call them off the main thread. */
 class RommClient(private val session: RommSession) {
-    private fun base(): HttpUrl = session.serverUrl.toHttpUrl()
+    private fun base(): HttpUrl = parse(session.serverUrl)
+
+    private fun parse(server: String): HttpUrl =
+        server.toHttpUrlOrNull() ?: throw java.io.IOException(if (server.isBlank()) "No RomM server set" else "That server address isn't valid")
 
     private fun url(
         path: String,
         server: String? = null,
     ): HttpUrl.Builder {
-        val root = (server?.let { RommSession.normalizeServer(it) } ?: session.serverUrl).toHttpUrl()
+        val root = parse(server?.let { RommSession.normalizeServer(it) } ?: session.serverUrl)
         return root.newBuilder().addPathSegments(path.trimStart('/'))
     }
 
@@ -366,7 +369,7 @@ class RommClient(private val session: RommSession) {
 
     /**
      * The cover's public address on the site RomM scraped it from (SteamGridDB, IGDB...) comes first: some RomM
-     * installs (Whatbox's) don't serve their saved copies under /assets/romm/resources. The server's copy is the
+     * installs don't serve their saved copies under /assets/romm/resources. The server's copy is the
      * fallback, for covers that were uploaded by hand.
      */
     fun coverUrl(rom: RommRom): String? {

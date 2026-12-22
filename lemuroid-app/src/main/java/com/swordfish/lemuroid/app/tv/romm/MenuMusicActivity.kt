@@ -66,7 +66,8 @@ class MenuMusicActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         PhoneUi.apply(this)
         val s = MenuMusic.settings(this)
-        address = s.url.ifBlank { SUGGESTED }
+        address = s.url
+        if (address.isBlank()) message = "Type your music folder's address, like https://music.example.com/music/, then its password."
         password = s.password
         enabled = s.enabled
         volume = s.volume
@@ -261,8 +262,6 @@ class MenuMusicActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Where the setup steps put it (Copyparty on Whatbox, behind the "music" app link). */
-        const val SUGGESTED = "https://music.example.com/music/"
         private val IDLE_CHOICES = listOf(1, 2, 5, 10, 0)
     }
 }

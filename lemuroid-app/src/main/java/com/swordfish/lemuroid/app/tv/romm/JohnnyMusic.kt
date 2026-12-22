@@ -25,8 +25,13 @@ import java.util.concurrent.Executors
 object JohnnyMusic {
     data class Config(val url: String, val password: String)
 
-    /** Where the second folder is expected (the same Copyparty as the menu music, under "johnny"). */
-    const val DEFAULT_URL = "https://music.example.com/johnny/"
+    /** Where the second folder is expected: next to the menu music folder, if one is set up (otherwise blank). */
+    fun suggestedUrl(context: Context): String {
+        val music = MenuMusic.settings(context).url.trim().trimEnd('/')
+        val scheme = music.indexOf("://")
+        val cut = music.lastIndexOf('/')
+        return if (scheme > 0 && cut > scheme + 2) music.substring(0, cut) + "/johnny/" else ""
+    }
 
     private val AUDIO = MenuMusic.AUDIO
     private val main = Handler(Looper.getMainLooper())
