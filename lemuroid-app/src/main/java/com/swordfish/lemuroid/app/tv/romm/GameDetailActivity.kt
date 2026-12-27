@@ -321,6 +321,49 @@ class GameDetailActivity : ComponentActivity() {
                     status = "${presets[which].second.substringBefore(':')} graphics, from the next time you play."
                 }
                 .setNeutralButton("Driver") { _, _ -> chooseDriver() }
+                .setPositiveButton("Extra frames") { _, _ -> chooseFrames() }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+    }
+
+    /** Frame generation for this game: extra frames made between the real ones, using the owner's Lossless.dll. */
+    private fun chooseFrames() {
+        val current = game ?: return
+        if (busy) return
+        busy = true
+        status = "Checking frame generation…"
+        lifecycleScope.launch {
+            val found =
+                runCatching {
+                    wakeAddon()
+                    withContext(Dispatchers.IO) { SwitchAddon.frames(applicationContext) }
+                }
+            busy = false
+            status = ""
+            val frames =
+                found.getOrElse {
+                    status = "Couldn't check frame generation: ${it.message}"
+                    return@launch
+                }
+            if (!frames.supported) {
+                status = "This device's graphics chip can't do frame generation."
+                return@launch
+            }
+            if (isFinishing) return@launch
+            android.app.AlertDialog.Builder(this@GameDetailActivity)
+                .setTitle("Extra frames for ${current.title}")
+                .setSingleChoiceItems(
+                    frames.options.map { it.second }.toTypedArray(),
+                    frames.options.indexOfFirst { it.first == SwitchAddon.frameChoice(applicationContext, current) },
+                ) { dialog, which ->
+                    dialog.dismiss()
+                    val (id, title) = frames.options[which]
+                    onAddon(if (id == "off" || frames.installed) "Saving…" else "Setting up Lossless.dll… this can take a minute.") {
+                        SwitchAddon.setFrames(applicationContext, current, id)
+                        if (id == "off") "Extra frames are off." else "Extra frames: $title, from the next time you play."
+                    }
+                }
                 .setNegativeButton("Close", null)
                 .show()
         }
@@ -452,6 +495,8 @@ class GameDetailActivity : ComponentActivity() {
                                     if (it == null) {
                                         runCatching { SwitchAddon.applyPreset(applicationContext, current) }
                                             .onFailure { e -> Timber.w(e, "Couldn't set the graphics preset") }
+                                        runCatching { SwitchAddon.applyFrames(applicationContext, current) }
+                                            .onFailure { e -> Timber.w(e, "Couldn't set frame generation") }
                                         driverProblem =
                                             runCatching { SwitchAddon.prepareDriver(applicationContext) }
                                                 .onFailure { e -> Timber.w(e, "Couldn't set the graphics driver") }

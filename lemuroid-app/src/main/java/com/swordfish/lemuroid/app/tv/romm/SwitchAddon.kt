@@ -254,6 +254,63 @@ object SwitchAddon {
         call(context, "applyPreset", preset(context, game))
     }
 
+    // ---- frame generation, chosen for each game (blocking, apart from reading the choice)
+
+    class Frames(val options: List<Pair<String, String>>, val supported: Boolean, val installed: Boolean)
+
+    fun frames(context: Context): Frames {
+        val b = call(context, "frames")
+        return Frames(
+            b.getStringArray("ids").orEmpty().zip(b.getStringArray("titles").orEmpty()),
+            b.getBoolean("supported"),
+            b.getBoolean("installed"),
+        )
+    }
+
+    fun frameChoice(
+        context: Context,
+        game: Game,
+    ): String = prefs(context).getString("frames:" + game.fileUri, null) ?: "off"
+
+    /** Remembers the choice; turning it on also fetches the owner's Lossless.dll from the server if it's needed. */
+    fun setFrames(
+        context: Context,
+        game: Game,
+        id: String,
+    ) {
+        if (id != "off") installLossless(context, game)
+        prefs(context).edit().putString("frames:" + game.fileUri, id).apply()
+    }
+
+    private fun installLossless(
+        context: Context,
+        game: Game,
+    ) {
+        if (frames(context).installed) return
+        val file =
+            firmware(context, game).firstOrNull { it.fileName.endsWith("lossless.dll", true) }
+                ?: throw IllegalStateException("Lossless.dll isn't in the Switch platform's firmware in RomM. Add it there, scan, and try again")
+        val temp = File(context.cacheDir, "lossless.dll")
+        try {
+            val client = RommClient(RommSession(context))
+            client.download(client.firmwareUrl(file), temp)
+            send(context, temp, "lossless.dll")
+            call(context, "installLossless")
+        } finally {
+            temp.delete()
+        }
+    }
+
+    fun applyFrames(
+        context: Context,
+        game: Game,
+    ) {
+        val choice = frameChoice(context, game)
+        // The add-on may have been reinstalled since; without the file the game just runs without extra frames
+        if (choice != "off") runCatching { installLossless(context, game) }.onFailure { Timber.w(it, "No frame generation") }
+        call(context, "applyFrames", choice)
+    }
+
     // ---- graphics drivers (blocking)
 
     class Drivers(
