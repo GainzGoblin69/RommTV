@@ -55,6 +55,7 @@ class RoundTripTest {
             RetroArch().apply {
                 testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
                 testArgs = listOf("--max-frames=300")
+                testSeconds = 60
             }
         val sync = Sync(session, client)
         val player = Player(client, GameFiles(client), retroArch, sync)

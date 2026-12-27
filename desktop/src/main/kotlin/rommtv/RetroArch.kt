@@ -17,6 +17,7 @@ class RetroArch {
     /** Only the automatic test sets these: extra settings and options, so it runs without a graphics card. */
     var testConfig = ""
     var testArgs = emptyList<String>()
+    var testSeconds = 0L
 
     fun isReady(console: Console) = exe.exists() && core(console).exists()
 
@@ -115,6 +116,10 @@ class RetroArch {
         val process =
             ProcessBuilder(command).directory(exe.parentFile)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        if (testSeconds > 0 && !process.waitFor(testSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw RommException("RetroArch didn't close. Its log:\n" + runCatching { log.readText().takeLast(6000) }.getOrDefault("none"))
+        }
         val code = process.waitFor()
         Timber.i("RetroArch closed with $code after ${(System.currentTimeMillis() - started) / 1000}s")
         if (code != 0) {
