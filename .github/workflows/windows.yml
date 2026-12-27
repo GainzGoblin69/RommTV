@@ -1,0 +1,77 @@
+name: Build Windows app
+
+on:
+  push:
+    branches: [main, test]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/windows.yml"
+      - "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/romm/RommClient.kt"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Test (plays a real game and follows its save)
+        run: gradle test -PbuildNumber=${{ github.run_number }} --stacktrace --no-daemon
+
+      - name: Build the installer
+        run: gradle packageMsi createDistributable -PbuildNumber=${{ github.run_number }} --stacktrace --no-daemon
+
+      - name: Check that the built app opens
+        run: |
+          mkdir -p build/pictures
+          exe=$(find build/compose/binaries/main/app -name "RomM TV.exe" | head -1)
+          timeout 90 "$exe" --picture "$(cygpath -w "$PWD/build/pictures/0-real-window.png")"
+          test -s build/pictures/0-real-window.png
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp "$(find build/compose/binaries/main/msi -name '*.msi' | head -1)" out/RommTV-Windows.msi
+          printf "%s" "${{ github.run_number }}" > out/version.txt
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: |
+            desktop/build/pictures
+            desktop/build/reports/tests
+
+      # A release of its own: "latest" is what the Android app updates itself from
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows --yes --cleanup-tag 2>/dev/null || true
+          sleep 5
+          gh release create windows out/RommTV-Windows.msi out/version.txt --target "$GITHUB_SHA" --latest=false \
+            --title "RomM TV for Windows build ${{ github.run_number }}" \
+            --notes "Download RommTV-Windows.msi and open it. Windows may say it doesn't know the publisher: choose More info, then Run anyway."

@@ -228,7 +228,7 @@ class RommClient(private val session: RommSession) {
                 .put("client_device_identifier", clientIdentifier)
                 .put("name", deviceName.take(255))
                 .put("client", "romm-tv")
-                .put("platform", "android-tv")
+                .put("platform", RommSession.PLATFORM)
                 .put("client_version", appVersion.take(50))
                 .put("requested_scopes", JSONArray(REQUESTED_SCOPES))
         val request =
@@ -712,7 +712,7 @@ class RommClient(private val session: RommSession) {
         val body =
             JSONObject()
                 .put("name", name)
-                .put("platform", "android-tv")
+                .put("platform", RommSession.PLATFORM)
                 .put("client", "romm-tv")
                 .put("client_version", appVersion)
                 .put("allow_existing", true)

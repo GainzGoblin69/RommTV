@@ -1,0 +1,109 @@
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+/** A stand-in for a RomM 5 server with one game, following the parts of its API the app uses. */
+class FakeRomm(private val game: ByteArray) {
+    class Save(val id: Int, val bytes: ByteArray, val emulator: String, val slot: String)
+
+    val saves = mutableListOf<Save>()
+    val plays = mutableListOf<JSONObject>()
+    var down = false
+    private val synced = mutableMapOf<String, String>()
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val url get() = "http://127.0.0.1:${server.address.port}"
+
+    fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
+
+    fun addSave(bytes: ByteArray) {
+        saves += Save(saves.size + 1, bytes, "gambatte", "autosave")
+    }
+
+    init {
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/") { x ->
+            runCatching { handle(x) }.onFailure {
+                it.printStackTrace()
+                x.answer(500, "{}".toByteArray())
+            }
+        }
+        server.start()
+    }
+
+    private fun HttpExchange.answer(code: Int, bytes: ByteArray) {
+        sendResponseHeaders(code, bytes.size.toLong().takeIf { it > 0 } ?: -1)
+        responseBody.use { it.write(bytes) }
+    }
+
+    private fun HttpExchange.json(value: Any) = answer(200, value.toString().toByteArray())
+
+    private fun handle(x: HttpExchange) {
+        val path = x.requestURI.path
+        val query = x.requestURI.query.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        val body = x.requestBody.readBytes()
+        if (down) return x.answer(503, "{}".toByteArray())
+        if (path == "/api/auth/device/init") {
+            return x.json(
+                JSONObject().put("device_code", "dc").put("user_code", "ABCD-1234").put("verification_path", "/pair")
+                    .put("verification_path_complete", "/pair?c=1").put("expires_in", 60).put("interval", 2),
+            )
+        }
+        if (path == "/api/auth/device/token") return x.json(JSONObject().put("access_token", "secret").put("device_id", "pc-1"))
+        if (x.requestHeaders.getFirst("Authorization") != "Bearer secret") return x.answer(401, "{}".toByteArray())
+        when {
+            path == "/api/roms" -> {
+                val file = JSONObject().put("id", 70).put("file_name", "Counter: Test?.gb").put("file_size_bytes", game.size).put("is_top_level", true)
+                val rom =
+                    JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", "gb").put("platform_fs_slug", "gb")
+                        .put("name", "Counter").put("fs_name", "Counter: Test?.gb").put("fs_size_bytes", game.size).put("files", JSONArray().put(file))
+                x.json(JSONObject().put("items", JSONArray().put(rom)).put("total", 1))
+            }
+            path.startsWith("/api/roms/70/files/content/") -> x.answer(200, game)
+            path == "/api/firmware" -> x.json(JSONArray())
+            path == "/api/sync/negotiate" -> {
+                val ask = JSONObject(String(body))
+                val device = ask.getString("device_id")
+                val mine = ask.getJSONArray("saves").optJSONObject(0)?.getString("content_hash")
+                val latest = saves.lastOrNull()
+                val theirs = latest?.let { md5(it.bytes) }
+                val action =
+                    when {
+                        mine == theirs -> "no_op"
+                        mine == null -> "download"
+                        theirs == null || synced[device] == theirs -> "upload"
+                        synced[device] == mine -> "download"
+                        else -> "conflict"
+                    }
+                val op = JSONObject().put("action", action).put("rom_id", 7).put("slot", "autosave").put("file_name", "x.srm")
+                latest?.let { op.put("save_id", it.id) }
+                x.json(JSONObject().put("session_id", 1).put("operations", JSONArray().put(op)))
+            }
+            path.startsWith("/api/sync/sessions/") -> {
+                JSONObject(String(body)).optJSONArray("play_sessions")?.let { a -> repeat(a.length()) { plays += a.getJSONObject(it) } }
+                x.json(JSONObject())
+            }
+            path == "/api/saves" -> {
+                // The one file in the multipart body
+                val text = String(body, Charsets.ISO_8859_1)
+                val boundary = text.substringBefore("\r\n")
+                val content = text.substringAfter("\r\n\r\n").substringBeforeLast("\r\n$boundary")
+                val bytes = content.toByteArray(Charsets.ISO_8859_1)
+                check(md5(bytes) == query["content_hash"]) { "The upload doesn't match its hash" }
+                saves += Save(saves.size + 1, bytes, query.getValue("emulator"), query.getValue("slot"))
+                synced[query.getValue("device_id")] = md5(bytes)
+                x.json(JSONObject().put("id", saves.size))
+            }
+            path.endsWith("/content") -> x.answer(200, saves.first { "/${it.id}/" in path }.bytes)
+            path.endsWith("/downloaded") -> {
+                val ask = JSONObject(String(body))
+                synced[ask.getString("device_id")] = ask.getString("content_hash")
+                x.json(JSONObject())
+            }
+            else -> x.answer(404, "{}".toByteArray())
+        }
+    }
+}

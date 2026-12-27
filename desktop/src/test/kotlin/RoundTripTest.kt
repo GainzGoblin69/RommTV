@@ -1,0 +1,104 @@
+import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommSession
+import com.swordfish.lemuroid.lib.romm.RommTokenPoll
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import rommtv.Consoles
+import rommtv.Dirs
+import rommtv.GameFiles
+import rommtv.Library
+import rommtv.Player
+import rommtv.RetroArch
+import rommtv.Sync
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Plays a real (tiny) Game Boy game in the real RetroArch, and follows its save to the server and back. */
+class RoundTripTest {
+    /** A Game Boy program that adds one to the first byte of its save each time it starts, then waits. */
+    private fun counterGame(): ByteArray {
+        val rom = ByteArray(0x8000)
+        fun put(at: Int, vararg bytes: Int) = bytes.forEachIndexed { i, b -> rom[at + i] = b.toByte() }
+        put(0x100, 0x00, 0xC3, 0x50, 0x01)
+        put(0x134, 'C'.code, 'O'.code, 'U'.code, 'N'.code, 'T'.code)
+        put(0x147, 0x03, 0x00, 0x02) // a cartridge with 8 KB of battery-backed save memory
+        put(0x150, 0x3E, 0x0A, 0xEA, 0x00, 0x00, 0xFA, 0x00, 0xA0, 0x3C, 0xEA, 0x00, 0xA0, 0xAF, 0xEA, 0x00, 0x00, 0x18, 0xFE)
+        var sum = 0
+        for (i in 0x134..0x14C) sum = sum - rom[i] - 1
+        rom[0x14D] = sum.toByte()
+        return rom
+    }
+
+    @Test
+    fun savesFollowYou() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm tv é").toFile() // spaces and accents, like a real user folder
+        val server = FakeRomm(counterGame())
+        val session = RommSession()
+        val client = RommClient(session)
+
+        val code = client.startDeviceLogin(server.url, session.clientIdentifier, "PC", "test")
+        val approved = client.pollDeviceLogin(server.url, code.deviceCode) as RommTokenPoll.Approved
+        session.signIn(server.url, approved.token, approved.deviceId)
+        assertEquals("secret", session.token)
+        assertFalse(File(Dirs.base, "session.json").readText().contains("secret"), "The sign-in is stored encrypted")
+
+        val library = Library(client)
+        val rom = library.refresh { _, _ -> }.single()
+        assertEquals(rom, library.saved().single())
+        val console = Consoles.find(rom.platformSlug, rom.platformFsSlug)!!
+
+        val retroArch =
+            RetroArch().apply {
+                testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
+                testArgs = listOf("--max-frames=300")
+            }
+        val sync = Sync(session, client)
+        val player = Player(client, GameFiles(client), retroArch, sync)
+
+        fun play(choice: Boolean? = null) =
+            player.play(rom, console, { text, d, t -> if (d == t || t == 0L) println("  $text") }) { choice }.also { println("-> $it") }
+
+        play()
+        assertEquals(1, server.saves.size, "First time: the new save goes up")
+        assertEquals("gambatte" to "autosave", server.saves.last().let { it.emulator to it.slot })
+        val size = server.saves.last().bytes.size
+
+        val phone = ByteArray(size).also { it[0] = 0x29 }
+        server.addSave(phone)
+        assertTrue("synced" in play())
+        assertEquals(0x2A, server.saves.last().bytes[0].toInt(), "The PC carried on from the phone's save")
+
+        server.down = true
+        assertTrue("Couldn't reach RomM" in play())
+        assertEquals(setOf(7), sync.pending())
+        server.down = false
+        assertEquals(0, player.retryPending(listOf(rom)))
+        assertEquals(0x2B, server.saves.last().bytes[0].toInt(), "A save made offline goes up later")
+
+        // Saved on both sides
+        val file = sync.saveFile(rom.id, GameFiles(client).primary(rom.id)!!)
+        file.writeBytes(ByteArray(size).also { it[0] = 0x50 })
+        server.addSave(ByteArray(size).also { it[0] = 0x60 })
+        val before = server.saves.size
+        assertEquals("", play(choice = null), "Cancel plays nothing")
+        assertEquals(before, server.saves.size)
+        play(choice = true)
+        assertEquals(0x61, server.saves.last().bytes[0].toInt(), "Chose the other device's save")
+        assertEquals(0x50, File(file.path + ".bak").readBytes()[0].toInt(), "This PC's stays as a backup")
+        assertTrue(server.plays.isNotEmpty(), "Play time is reported")
+    }
+
+    /** Every console's emulator is really on the download site under the name the app uses. */
+    @Test
+    fun emulatorsExist() {
+        assumeTrue(Dirs.isWindows)
+        for (core in Consoles.all.map { it.core }.distinct()) {
+            val url = "https://buildbot.libretro.com/nightly/windows/x86_64/latest/${core}_libretro.dll.zip"
+            RommClient.http.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { assertEquals(200, it.code, core) }
+        }
+    }
+}

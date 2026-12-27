@@ -1,0 +1,66 @@
+package rommtv
+
+/**
+ * The consoles this app plays, each with the same emulator core RomM TV uses on Android, so their in-game saves
+ * are the same file. [emulators] is what RomM files the saves under (RommSync.WEB_CORES in the Android app).
+ */
+class Console(
+    val name: String,
+    val slugs: List<String>,
+    val core: String,
+    val emulators: List<String>,
+    val extensions: List<String>,
+    val keepZipped: Boolean = false,
+    /** Fetch the platform's firmware from RomM too. */
+    val bios: Boolean = false,
+)
+
+object Consoles {
+    val all =
+        listOf(
+            Console("NES", listOf("nes", "famicom"), "fceumm", listOf("fceumm", "nestopia"), listOf("nes", "unf", "unif", "fds"), bios = true),
+            Console("Super Nintendo", listOf("snes", "sfam"), "snes9x", listOf("snes9x"), listOf("smc", "sfc", "swc", "fig")),
+            Console("Game Boy", listOf("gb"), "gambatte", listOf("gambatte", "mgba"), listOf("gb", "gbc")),
+            Console("Game Boy Color", listOf("gbc"), "gambatte", listOf("gambatte", "mgba"), listOf("gbc", "gb")),
+            Console("Game Boy Advance", listOf("gba"), "mgba", listOf("mgba"), listOf("gba")),
+            Console("Nintendo 64", listOf("n64"), "mupen64plus_next", listOf("mupen64plus_next", "parallel_n64"), listOf("n64", "z64", "v64")),
+            Console(
+                "Genesis / Mega Drive",
+                listOf("genesis", "megadrive", "genesis-slash-megadrive"),
+                "genesis_plus_gx",
+                listOf("genesis_plus_gx"),
+                listOf("gen", "smd", "md", "bin", "68k"),
+            ),
+            Console("Master System", listOf("sms", "mastersystem"), "genesis_plus_gx", listOf("genesis_plus_gx"), listOf("sms")),
+            Console("Game Gear", listOf("gamegear", "gg"), "genesis_plus_gx", listOf("genesis_plus_gx"), listOf("gg")),
+            Console(
+                "PlayStation",
+                listOf("psx", "ps", "playstation"),
+                "pcsx_rearmed",
+                listOf("pcsx_rearmed", "mednafen_psx_hw"),
+                listOf("iso", "pbp", "chd", "cue", "m3u"),
+                bios = true,
+            ),
+            Console("TurboGrafx-16", listOf("tg16", "pcengine", "pce"), "mednafen_pce_fast", listOf("mednafen_pce"), listOf("pce", "bin")),
+            Console("Atari 2600", listOf("atari2600"), "stella", listOf("stella2014"), listOf("a26", "bin")),
+            Console("Atari 7800", listOf("atari7800"), "prosystem", listOf("prosystem"), listOf("a78", "bin")),
+            Console("Atari Lynx", listOf("lynx"), "handy", listOf("handy"), listOf("lnx"), bios = true),
+            Console("Neo Geo Pocket", listOf("neo-geo-pocket", "ngp"), "mednafen_ngp", listOf("mednafen_ngp"), listOf("ngp", "ngc")),
+            Console("Neo Geo Pocket Color", listOf("neo-geo-pocket-color", "ngpc"), "mednafen_ngp", listOf("mednafen_ngp"), listOf("ngc", "ngp")),
+            Console("WonderSwan", listOf("wonderswan", "ws"), "mednafen_wswan", listOf("mednafen_wswan"), listOf("ws", "wsc")),
+            Console("WonderSwan Color", listOf("wonderswan-color", "wsc"), "mednafen_wswan", listOf("mednafen_wswan"), listOf("wsc", "ws")),
+            Console(
+                "Arcade",
+                listOf("arcade", "fbneo", "neogeoaes", "neogeomvs", "neogeo"),
+                "fbneo",
+                listOf("fbneo"),
+                listOf("zip"),
+                keepZipped = true,
+                bios = true,
+            ),
+        )
+
+    private val bySlug = all.flatMap { c -> c.slugs.map { it to c } }.toMap()
+
+    fun find(slug: String, fsSlug: String): Console? = bySlug[slug.lowercase()] ?: bySlug[fsSlug.lowercase()]
+}

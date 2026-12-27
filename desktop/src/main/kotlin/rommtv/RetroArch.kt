@@ -1,0 +1,142 @@
+package rommtv
+
+import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommException
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import timber.log.Timber
+import java.io.File
+
+/** Sets up a private copy of RetroArch (it doesn't touch one you already have) and runs games in it. */
+class RetroArch {
+    private val root get() = Dirs.retroArch
+    private val exe get() = File(root, "app/retroarch.exe")
+    private val cores get() = File(root, "cores").apply { mkdirs() }
+    val system get() = File(root, "system").apply { mkdirs() }
+
+    /** Only the automatic test sets these: extra settings and options, so it runs without a graphics card. */
+    var testConfig = ""
+    var testArgs = emptyList<String>()
+
+    fun isReady(console: Console) = exe.exists() && core(console).exists()
+
+    private fun core(console: Console) = File(cores, "${console.core}_libretro.dll")
+
+    fun ensure(console: Console, onStep: (String, Long, Long) -> Unit) {
+        if (!exe.exists()) {
+            val archive = File(Dirs.temp, "RetroArch.7z")
+            val version = newest()
+            fetch("$BUILDBOT/stable/$version/windows/x86_64/RetroArch.7z", archive) { d, t -> onStep("Getting RetroArch", d, t) }
+            onStep("Unpacking RetroArch", 0, 0)
+            val unpacked = File(root, "app.new").apply { deleteRecursively() }
+            // The archive holds one folder; its contents become app/
+            Archives.extract(archive) { path -> Archives.inside(unpacked, path.replace('\\', '/').substringAfter('/', "")) }
+            if (!File(unpacked, "retroarch.exe").exists()) throw RommException("RetroArch's download had no program in it")
+            File(root, "app").deleteRecursively()
+            if (!unpacked.renameTo(File(root, "app"))) throw RommException("Couldn't put RetroArch in place")
+            archive.delete()
+        }
+        if (!core(console).exists()) {
+            val zip = File(Dirs.temp, "${console.core}.zip")
+            fetch("$BUILDBOT/nightly/windows/x86_64/latest/${console.core}_libretro.dll.zip", zip) { d, t ->
+                onStep("Getting the ${console.name} emulator", d, t)
+            }
+            val temp = File(cores, "${console.core}.new")
+            Archives.extract(zip) { if (it.endsWith(".dll")) temp else null }
+            if (!temp.renameTo(core(console))) throw RommException("Couldn't put the ${console.name} emulator in place")
+            zip.delete()
+        }
+    }
+
+    private fun newest(): String =
+        runCatching {
+            RommClient.http.newCall(Request.Builder().url("$BUILDBOT/stable/").build()).execute().use { r ->
+                Regex("""stable/(\d+)\.(\d+)\.(\d+)""").findAll(r.body!!.string())
+                    .map { m -> m.groupValues.drop(1).map { it.toInt() } }
+                    .maxWithOrNull(compareBy({ it[0] }, { it[1] }, { it[2] }))!!.joinToString(".")
+            }
+        }.onFailure { Timber.w(it, "Couldn't list RetroArch versions") }.getOrDefault("1.22.2")
+
+    /** A plain download: RommClient's own would send your RomM sign-in along. */
+    private fun fetch(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
+        val part = File(dest.path + ".part")
+        RommClient.http.newCall(Request.Builder().url(url.toHttpUrl()).build()).execute().use { r ->
+            if (!r.isSuccessful) throw RommException("RetroArch's download site answered with error ${r.code}", r.code)
+            val total = r.body!!.contentLength()
+            r.body!!.byteStream().use { input ->
+                part.outputStream().use { out ->
+                    val buffer = ByteArray(256 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        done += n
+                        onProgress(done, total)
+                    }
+                    if (total > 0 && done != total) throw RommException("The RetroArch download stopped early. Try again.")
+                }
+            }
+        }
+        dest.delete()
+        if (!part.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
+    }
+
+    /** Runs the game and waits until you quit. [saveDir] is this game's own save folder. */
+    fun run(console: Console, game: File, saveDir: File) {
+        saveDir.mkdirs()
+        val config = File(root, "retroarch.cfg")
+        if (!config.exists()) config.writeText(DEFAULTS)
+        val states = File(Dirs.base, "states/${saveDir.name}").apply { mkdirs() }
+        // Set on every start, whatever the settings file says: saves have to be where we look for them
+        val overrides = File(root, "rommtv.cfg")
+        overrides.writeText(
+            """
+            savefile_directory = "${saveDir.path}"
+            savestate_directory = "${states.path}"
+            system_directory = "${system.path}"
+            libretro_directory = "${cores.path}"
+            sort_savefiles_enable = "false"
+            sort_savefiles_by_content_enable = "false"
+            savefiles_in_content_dir = "false"
+            save_file_compression = "false"
+            block_sram_overwrite = "false"
+            autosave_interval = "10"
+            savestate_auto_load = "false"
+            """.trimIndent() + "\n" + testConfig,
+        )
+        val log = File(root, "last-run.txt").apply { delete() }
+        val command =
+            listOf(
+                exe.path, "--config", config.path, "--appendconfig", overrides.path,
+                "--verbose", "--log-file", log.path, "-L", core(console).path,
+            ) + testArgs + game.path
+        val started = System.currentTimeMillis()
+        val process =
+            ProcessBuilder(command).directory(exe.parentFile)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val code = process.waitFor()
+        Timber.i("RetroArch closed with $code after ${(System.currentTimeMillis() - started) / 1000}s")
+        if (code != 0) {
+            val why = runCatching { log.readLines().lastOrNull { "[ERROR]" in it }?.substringAfter("[ERROR]")?.trim() }.getOrNull()
+            throw RommException("The game closed with a problem (${why ?: "code $code"})")
+        }
+    }
+
+    private companion object {
+        const val BUILDBOT = "https://buildbot.libretro.com"
+
+        // Used once, for a new setup; anything you change in RetroArch's own menu is kept
+        val DEFAULTS =
+            """
+            video_fullscreen = "true"
+            video_windowed_fullscreen = "true"
+            quit_press_twice = "false"
+            input_quit_gamepad_combo = "4"
+            input_menu_toggle_gamepad_combo = "2"
+            pause_nonactive = "true"
+            config_save_on_exit = "true"
+            menu_swap_ok_cancel_buttons = "false"
+            """.trimIndent() + "\n"
+    }
+}

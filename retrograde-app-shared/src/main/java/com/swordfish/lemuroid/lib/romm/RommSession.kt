@@ -59,6 +59,9 @@ class RommSession(context: Context) {
     }
 
     companion object {
+        /** What RomM lists this device as. The Windows app has its own RommSession, with its own value. */
+        const val PLATFORM = "android-tv"
+
         private const val PREFS = "romm_session"
         private const val KEY_SERVER = "server"
         private const val KEY_TOKEN = "token"

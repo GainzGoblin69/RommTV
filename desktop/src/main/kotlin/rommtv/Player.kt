@@ -1,0 +1,83 @@
+package rommtv
+
+import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommPlaySession
+import com.swordfish.lemuroid.lib.romm.RommRom
+import timber.log.Timber
+import java.io.File
+
+/** One press of Play, start to finish: files, emulator, newest save, the game, and the save back to RomM. Blocking. */
+class Player(private val client: RommClient, val files: GameFiles, val retroArch: RetroArch, val sync: Sync) {
+    fun play(
+        rom: RommRom,
+        console: Console,
+        onStep: (text: String, done: Long, total: Long) -> Unit,
+        /** Both sides changed: true to use RomM's save, false for this PC's, null to not play. */
+        chooseSave: (Sync.Conflict) -> Boolean?,
+    ): String {
+        retroArch.ensure(console, onStep)
+        if (console.bios) bios(rom)
+        val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
+
+        onStep("Checking your save", 0, 0)
+        var note: String? = null
+        runCatching { sync.before(rom, console, game) }
+            .onSuccess { before ->
+                note = before.message
+                before.conflict?.let { conflict ->
+                    val useRomm = chooseSave(conflict) ?: return ""
+                    sync.resolve(rom, game, conflict, useRomm)
+                }
+            }.onFailure {
+                Timber.w(it, "Sync before playing failed")
+                note = "Couldn't check RomM for a newer save (${it.message})."
+            }
+
+        onStep("Playing", 0, 0)
+        val start = System.currentTimeMillis()
+        val earlier = sync.pendingPlays(rom.id)
+        // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
+        sync.setPending(rom.id, earlier)
+        val problem = runCatching { retroArch.run(console, game, sync.saveDir(rom.id)) }.exceptionOrNull()
+        val end = System.currentTimeMillis()
+        val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
+
+        onStep("Sending your save to RomM", 0, 0)
+        val synced =
+            runCatching { sync.after(rom, console, game, plays) }.fold(
+                onSuccess = { sent ->
+                    sync.setPending(rom.id, null)
+                    if (sent) "Your save was synced to RomM." else null
+                },
+                onFailure = {
+                    Timber.w(it, "Sync after playing failed")
+                    sync.setPending(rom.id, plays)
+                    "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
+                },
+            )
+        return listOfNotNull(problem?.message?.let { "$it." }, synced ?: note).joinToString(" ")
+    }
+
+    /** Sends saves that didn't make it earlier. Returns how many games are still waiting. */
+    fun retryPending(library: List<RommRom>): Int {
+        for (romId in sync.pending()) {
+            val rom = library.firstOrNull { it.id == romId } ?: continue
+            val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: continue
+            val game = files.primary(romId) ?: continue
+            runCatching {
+                sync.after(rom, console, game, sync.pendingPlays(romId))
+                sync.setPending(romId, null)
+            }.onFailure { Timber.w(it, "Still can't sync game $romId") }
+        }
+        return sync.pending().size
+    }
+
+    private fun bios(rom: RommRom) {
+        runCatching {
+            client.firmware(rom.platformId).filter { it.size in 1..20_000_000 }.forEach { f ->
+                val dest = File(retroArch.system, Dirs.safeName(f.fileName))
+                if (dest.length() != f.size) client.download(client.firmwareUrl(f), dest)
+            }
+        }.onFailure { Timber.w(it, "Couldn't get the console's firmware") }
+    }
+}
