@@ -17,6 +17,15 @@ import java.io.RandomAccessFile
 object Archives {
     /** [target] says where an entry (its path inside the archive) goes, or null to leave it out. */
     fun extract(archive: File, target: (String) -> File?) {
+        // 7-Zip's own code needs far more stack than Java threads have: on a normal one, RetroArch's archive crashes it
+        var problem: Throwable? = null
+        val worker = Thread(null, { runCatching { unpack(archive, target) }.onFailure { problem = it } }, "unpack", 256L * 1024 * 1024)
+        worker.start()
+        worker.join()
+        problem?.let { throw IOException("Couldn't unpack ${archive.name}: ${it.message}", it) }
+    }
+
+    private fun unpack(archive: File, target: (String) -> File?) {
         RandomAccessFile(archive, "r").use { raf ->
             SevenZip.openInArchive(null, RandomAccessFileInStream(raf)).use { open ->
                 val out = Extractor(open, target)
