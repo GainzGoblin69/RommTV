@@ -284,6 +284,74 @@ class GameDetailActivity : ComponentActivity() {
         requestPermissions(arrayOf(permission), REQUEST_NOTIFICATIONS)
     }
 
+    private var driverProblem: String? = null
+
+    /** Which graphics driver Switch games use, and clearing the shaders they've built. */
+    private fun chooseDriver() {
+        if (busy) return
+        if (!SwitchAddon.isInstalled(this)) {
+            status = "Choose Play first: that installs the Switch add-on and the recommended graphics driver."
+            return
+        }
+        busy = true
+        status = "Checking graphics drivers…"
+        lifecycleScope.launch {
+            val found =
+                runCatching {
+                    wakeAddon()
+                    withContext(Dispatchers.IO) { SwitchAddon.drivers(applicationContext) }
+                }
+            busy = false
+            val drivers =
+                found.getOrElse {
+                    status = "Couldn't get the graphics drivers: ${it.message}"
+                    return@launch
+                }
+            status = listOfNotNull(
+                driverProblem?.let { "The recommended driver couldn't be installed: $it." },
+                drivers.lastCrash?.let { "Last crash: $it." },
+            ).joinToString(" ")
+            if (isFinishing) return@launch
+            android.app.AlertDialog.Builder(this@GameDetailActivity)
+                .setTitle("Graphics driver (${drivers.gpu.ifBlank { "unknown chip" }})")
+                .setSingleChoiceItems(
+                    drivers.options.map { it.second }.toTypedArray(),
+                    drivers.options.indexOfFirst { it.first == drivers.choice },
+                ) { dialog, which ->
+                    dialog.dismiss()
+                    onAddon("Getting that driver…") { "Using ${SwitchAddon.useDriver(applicationContext, drivers.options[which].first)} for Switch games." }
+                }
+                .setNeutralButton("Clear shaders") { _, _ ->
+                    onAddon("Clearing…") {
+                        SwitchAddon.clearShaders(applicationContext)
+                        "Shaders cleared. The game builds them again as you play."
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+    }
+
+    /** Runs [task] with the add-on and shows what it says. */
+    private fun onAddon(
+        working: String,
+        task: () -> String,
+    ) {
+        if (busy) return
+        busy = true
+        status = working
+        lifecycleScope.launch {
+            val result =
+                runCatching {
+                    wakeAddon()
+                    withContext(Dispatchers.IO) { task() }
+                }
+            busy = false
+            driverProblem = null
+            status = result.getOrElse { "That didn't work: ${it.message}" }
+        }
+    }
+
     private suspend fun untilOnScreen() {
         while (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) kotlinx.coroutines.delay(300)
     }
@@ -338,7 +406,17 @@ class GameDetailActivity : ComponentActivity() {
                         ?: run {
                             set(p.copy(core = StepState.DONE, bios = StepState.WORKING))
                             wakeAddon()
-                            withContext(Dispatchers.IO) { SwitchAddon.ensureKeys(applicationContext, current) }
+                            withContext(Dispatchers.IO) {
+                                SwitchAddon.ensureKeys(applicationContext, current).also {
+                                    // Without it the game still runs, on the device's own driver
+                                    if (it == null) {
+                                        driverProblem =
+                                            runCatching { SwitchAddon.prepareDriver(applicationContext) }
+                                                .onFailure { e -> Timber.w(e, "Couldn't set the graphics driver") }
+                                                .exceptionOrNull()?.message
+                                    }
+                                }
+                            }
                         }
                 if (problem != null) {
                     prep = null
@@ -619,7 +697,7 @@ class GameDetailActivity : ComponentActivity() {
                                 "Couldn't sync with RomM after playing: ${it.message}"
                             }
                     }
-                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it)." }, note).joinToString(" ")
+                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it). Playing again may get further; if not, try another graphics driver." }, note).joinToString(" ")
             }
             refreshOnTv()
             refreshDetail()
@@ -815,7 +893,11 @@ class GameDetailActivity : ComponentActivity() {
                         ) {
                             TvButton("Play", primary = true, modifier = Modifier.focusRequester(playFocus)) { play(true) }
                             TvButton("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { showSaves = true }
-                            if (!SwitchAddon.isSwitch(current)) TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
+                            if (SwitchAddon.isSwitch(current)) {
+                                TvButton("Graphics driver") { chooseDriver() }
+                            } else {
+                                TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
+                            }
                             if (info != null && supportsMultiplayer(info) && !SwitchAddon.isSwitch(current)) {
                                 TvButton(
                                     "Play online" + (if (openRooms > 0) " ($openRooms room" + (if (openRooms == 1) "" else "s") + " open)" else ""),

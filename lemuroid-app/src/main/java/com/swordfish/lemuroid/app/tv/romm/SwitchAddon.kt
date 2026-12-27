@@ -225,6 +225,39 @@ object SwitchAddon {
         }
     }
 
+    // ---- graphics drivers (blocking)
+
+    class Drivers(
+        val gpu: String,
+        val options: List<Pair<String, String>>,
+        val choice: String,
+        val lastCrash: String?,
+    )
+
+    fun drivers(context: Context): Drivers {
+        val b = call(context, "drivers")
+        return Drivers(
+            b.getString("gpu").orEmpty(),
+            b.getStringArray("ids").orEmpty().zip(b.getStringArray("titles").orEmpty()),
+            b.getString("choice").orEmpty(),
+            b.getString("lastExit"),
+        )
+    }
+
+    /** Puts the chosen driver (the recommended one, unless you picked another) in place before a game. */
+    fun prepareDriver(context: Context) {
+        call(context, "prepareDriver")
+    }
+
+    fun useDriver(
+        context: Context,
+        id: String,
+    ): String = call(context, "useDriver", id).getString("title").orEmpty()
+
+    fun clearShaders(context: Context) {
+        call(context, "clearShaders")
+    }
+
     // ---- saves (see FolderSaves)
 
     /** The game's id, read by the add-on from the game file and remembered. */
