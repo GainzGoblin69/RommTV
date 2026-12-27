@@ -400,15 +400,66 @@ class RommClient(private val session: RommSession) {
     ) {
         dest.parentFile?.mkdirs()
         val temp = File(dest.parentFile, dest.name + ".part")
-        val request = authed(Request.Builder().url(url)).header("Accept", "*/*").get().build()
-        execute(request).use { response ->
+        temp.delete()
+        fetchInto(url, temp, onProgress)
+        dest.delete()
+        if (!temp.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
+    }
+
+    /**
+     * Like [download], for big games: carries on from an earlier try's half-finished file, and picks itself up
+     * again when the connection drops. [size] is the file's full size on the server.
+     */
+    fun downloadResuming(
+        url: HttpUrl,
+        dest: File,
+        size: Long,
+        onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
+    ) {
+        dest.parentFile?.mkdirs()
+        val temp = File(dest.parentFile, dest.name + ".part")
+        if (size <= 0 || temp.length() > size) temp.delete()
+        var failures = 0
+        while (size <= 0 || temp.length() < size) {
+            val before = temp.length()
+            try {
+                fetchInto(url, temp, onProgress, resume = true)
+                break
+            } catch (e: RommException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                // Any progress means the connection works: only give up after several tries that got nowhere
+                failures = if (temp.length() > before) 1 else failures + 1
+                if (failures > 5) throw e
+                Thread.sleep(3000L * failures)
+            }
+        }
+        dest.delete()
+        if (!temp.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
+    }
+
+    private fun fetchInto(
+        url: HttpUrl,
+        temp: File,
+        onProgress: (done: Long, total: Long) -> Unit,
+        resume: Boolean = false,
+    ) {
+        val have = if (resume) temp.length() else 0L
+        val builder = authed(Request.Builder().url(url)).header("Accept", "*/*")
+        // identity: positions in a compressed response wouldn't match positions in the file
+        if (have > 0) builder.header("Range", "bytes=$have-").header("Accept-Encoding", "identity")
+        execute(builder.get().build()).use { response ->
             val body = response.body ?: throw RommException("Empty download")
-            val total = body.contentLength()
+            // A server that can't continue sends the whole file again
+            val continuing = have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
+            if (response.code == 206 && !continuing) throw RommException("The server sent the wrong part of the file. Try again.")
+            val start = if (continuing) have else 0L
+            val total = body.contentLength().let { if (it >= 0) it + start else it }
             body.byteStream().use { input ->
-                temp.outputStream().use { output ->
+                java.io.FileOutputStream(temp, continuing).use { output ->
                     val buffer = ByteArray(256 * 1024)
-                    var done = 0L
-                    var lastReport = 0L
+                    var done = start
+                    var lastReport = start
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
@@ -423,8 +474,6 @@ class RommClient(private val session: RommSession) {
                 }
             }
         }
-        dest.delete()
-        if (!temp.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
     }
 
     // ---- one game's page: details, achievements, saves

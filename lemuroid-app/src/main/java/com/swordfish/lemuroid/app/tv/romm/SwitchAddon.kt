@@ -35,6 +35,7 @@ import java.util.zip.ZipOutputStream
 object SwitchAddon {
     private const val PACKAGE = "com.gainzgoblin.rommtv.sw"
     private const val LAUNCHER_SUFFIX = ".RommLaunchActivity"
+    private const val READY_SUFFIX = ".RommReadyActivity"
     private const val APK_PREFIX = "rommtv-switch"
     private const val PREFS = "switch_addon"
     private const val INSTALL_WAIT_MILLIS = 180_000L
@@ -89,6 +90,8 @@ object SwitchAddon {
 
     private fun List<RommFirmware>.apk() = firstOrNull { it.fileName.startsWith(APK_PREFIX, true) && it.fileName.endsWith(".apk", true) }
 
+    private fun RommFirmware.fingerprint() = "${md5.orEmpty()}-$size"
+
     /**
      * Installs the add-on from the server if it's missing, or when the server has a different one than last time.
      * Android asks the player to confirm. Returns a problem to show, or null when it's ready.
@@ -103,7 +106,7 @@ object SwitchAddon {
         if (before != null) {
             // Installed and nothing newer (or the server can't be reached): use what's there
             val last = prefs(activity).getString("apk", null)
-            if (apk == null || last == null || last == apk.md5) return null
+            if (apk == null || last == apk.fingerprint()) return null
         }
         files.exceptionOrNull()?.let { return "Couldn't check your RomM server for the Switch add-on: ${it.message}" }
         if (apk == null) {
@@ -127,7 +130,7 @@ object SwitchAddon {
         while (System.currentTimeMillis() < deadline) {
             val now = installedAt(activity)
             if (now != null && now != before) {
-                prefs(activity).edit().putString("apk", apk.md5.orEmpty()).apply()
+                prefs(activity).edit().putString("apk", apk.fingerprint()).apply()
                 return null
             }
             delay(700)
@@ -290,15 +293,37 @@ object SwitchAddon {
         return uri
     }
 
+    private fun screen(
+        context: Context,
+        suffix: String,
+    ): String? =
+        context.packageManager.getPackageInfo(PACKAGE, PackageManager.GET_ACTIVITIES).activities
+            ?.firstOrNull { it.name.endsWith(suffix) }?.name
+
+    /**
+     * The invisible screen that gets the add-on running before it's asked anything (see GameDetailActivity.wakeAddon),
+     * or null when the installed add-on is too old to have it.
+     */
+    fun readyIntent(context: Context): Intent? = screen(context, READY_SUFFIX)?.let { Intent().setClassName(PACKAGE, it) }
+
+    // ---- for Settings
+
+    /** What Settings says about the add-on, or null when it isn't installed. */
+    fun installedSummary(context: Context): String? =
+        installedAt(context)?.let {
+            "Installed " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it))
+        }
+
+    /** Asks Android to uninstall the add-on; Android shows its own confirmation. */
+    @Suppress("DEPRECATION")
+    fun uninstallIntent() = Intent(Intent.ACTION_DELETE, Uri.parse("package:$PACKAGE"))
+
     /** Starts the game; the result comes back to [activity] like any other game's. */
     fun launch(
         activity: Activity,
         game: Game,
     ) {
-        val launcher =
-            activity.packageManager.getPackageInfo(PACKAGE, PackageManager.GET_ACTIVITIES).activities
-                ?.firstOrNull { it.name.endsWith(LAUNCHER_SUFFIX) }?.name
-                ?: error("The Switch add-on is out of date")
+        val launcher = screen(activity, LAUNCHER_SUFFIX) ?: error("The Switch add-on is out of date")
         val intent =
             Intent(Intent.ACTION_VIEW)
                 .setClassName(PACKAGE, launcher)

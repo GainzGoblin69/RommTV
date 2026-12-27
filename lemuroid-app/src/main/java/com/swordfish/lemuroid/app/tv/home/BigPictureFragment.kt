@@ -1220,6 +1220,33 @@ class BigPictureFragment : Fragment() {
         val onClick: () -> Unit,
     )
 
+    private fun showAddons() {
+        val context = requireContext()
+        val addon = com.swordfish.lemuroid.app.tv.romm.SwitchAddon
+        val installed = addon.installedSummary(context)
+        if (installed == null) {
+            AlertDialog.Builder(context)
+                .setTitle("Add-ons")
+                .setMessage("None installed.\n\nThe Nintendo Switch add-on installs from your RomM server the first time you play a Switch game.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Add-ons")
+            .setMessage(
+                "Nintendo Switch\n$installed\n\nRuns Switch games. Uninstalling it also removes its keys, firmware and the " +
+                    "Switch saves on this ${com.swordfish.lemuroid.lib.romm.Device.word}. Saves already in RomM are kept, so check " +
+                    "a game's page shows your latest save first. Downloaded games stay.",
+            )
+            .setPositiveButton("Close", null)
+            .setNegativeButton("Uninstall") { _, _ ->
+                runCatching { startActivity(addon.uninstallIntent()) }
+                    .onFailure { Toast.makeText(context, "Couldn't open Android's uninstall screen.", Toast.LENGTH_LONG).show() }
+            }
+            .show()
+    }
+
     private fun settingItems(): List<SettingItem> {
         val context = requireContext()
         val word = com.swordfish.lemuroid.lib.romm.Device.word
@@ -1298,6 +1325,11 @@ class BigPictureFragment : Fragment() {
                     menuSounds = !menuSounds
                     UiSounds.setEnabled(context, menuSounds)
                 },
+                SettingItem(
+                    "Add-ons",
+                    if (resumeCount >= 0 && com.swordfish.lemuroid.app.tv.romm.SwitchAddon.isInstalled(context)) "Nintendo Switch installed" else "None installed",
+                    "Separate apps RomM TV installs to run some consoles. See what's installed, or uninstall it.",
+                ) { showAddons() },
                 SettingItem(
                     "Check for updates",
                     "Build ${com.swordfish.lemuroid.BuildConfig.VERSION_CODE} installed",

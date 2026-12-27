@@ -100,9 +100,9 @@ class RommGameFiles(context: Context) {
             }
         }
 
-        // A new download: clear any half-finished copy, then download to the chosen storage
-        storages().forEach { File(it.root, romId.toString()).deleteRecursively() }
+        // Download to the chosen storage, carrying on from a half-finished copy there (and clearing one elsewhere)
         val target = downloadTarget()
+        storages().filter { it.root != target.root }.forEach { File(it.root, romId.toString()).deleteRecursively() }
         val dir = File(target.root, romId.toString())
         val marker = File(dir, READY_MARKER)
         dir.mkdirs()
@@ -123,13 +123,16 @@ class RommGameFiles(context: Context) {
         val total = files.sumOf { it.third }
         // Room for the download, plus room to unpack it when it's an archive
         val packed = files.any { (_, name, _) -> File(name).extension.lowercase() in setOf("zip", "7z") }
-        makeRoom(target, if (packed) total * 2 else total, keep = romId)
+        val have = files.sumOf { (_, name, _) -> maxOf(File(dir, name).length(), File(dir, "$name.part").length()) }
+        makeRoom(target, (if (packed) total * 2 else total) - have, keep = romId)
 
         var doneBefore = 0L
         files.forEach { (id, name, size) ->
             val dest = File(dir, name)
-            client.download(client.romFileUrl(id, name), dest) { done, _ ->
-                onProgress?.invoke(doneBefore + done, total)
+            if (size <= 0 || dest.length() != size) {
+                client.downloadResuming(client.romFileUrl(id, name), dest, size) { done, _ ->
+                    onProgress?.invoke(doneBefore + done, total)
+                }
             }
             checkDownload(dest, size)
             doneBefore += size

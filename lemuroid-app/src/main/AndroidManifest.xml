@@ -30,6 +30,11 @@
 
     <!-- The separate add-on app that runs Switch games, signed with the same key -->
     <uses-permission android:name="com.gainzgoblin.rommtv.sw.BRIDGE" />
+    <!-- Uninstalling an add-on from Settings (Android asks first) -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Keeping a big game download going in the background -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <queries>
         <package android:name="com.gainzgoblin.rommtv.sw" />
     </queries>
@@ -88,6 +93,11 @@
             android:name=".app.mobile.feature.game.GameService"
             android:foregroundServiceType="dataSync"
             android:process=":game" />
+
+        <service
+            android:name="com.swordfish.lemuroid.app.tv.romm.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

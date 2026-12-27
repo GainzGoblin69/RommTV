@@ -252,6 +252,56 @@ class GameDetailActivity : ComponentActivity() {
      * itself. A first download shows the "Getting ready" screen with progress. Returns false if it couldn't finish.
      */
     private suspend fun prepare(current: Game): Boolean {
+        // Big games take a while: keep the screen on, and keep going if you switch to another app
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        try {
+            if (!getReady(current)) return false
+            // Android doesn't let an app in the background open a game, so wait until you're back
+            untilOnScreen()
+            if (SwitchAddon.isSwitch(current)) wakeAddon()
+            return true
+        } catch (e: RommException) {
+            prep = null
+            status = e.message.orEmpty()
+            return false
+        } finally {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            DownloadService.stop(applicationContext)
+        }
+    }
+
+    private suspend fun untilOnScreen() {
+        while (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) kotlinx.coroutines.delay(300)
+    }
+
+    private var addonAnswer: kotlinx.coroutines.CompletableDeferred<Intent?>? = null
+
+    /**
+     * Gets the Switch add-on running by opening its invisible screen for a moment. Phones often refuse to start
+     * another app in the background, and it can't answer questions until it has started. Returns what it says
+     * about the last time it closed.
+     */
+    private suspend fun wakeAddon(): Intent? {
+        untilOnScreen()
+        val intent =
+            SwitchAddon.readyIntent(this)
+                ?: throw RommException(
+                    "The Switch add-on needs updating. Put the newest RommTV-Switch.apk in the Switch platform's firmware " +
+                        "in RomM, scan, and choose Play again.",
+                )
+        val answer = kotlinx.coroutines.CompletableDeferred<Intent?>()
+        addonAnswer = answer
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_WAKE_ADDON)
+        try {
+            return kotlinx.coroutines.withTimeoutOrNull(45_000) { answer.await() }
+                ?: throw RommException("The Switch add-on closed while starting on this ${com.swordfish.lemuroid.lib.romm.Device.word}. Try again.")
+        } finally {
+            addonAnswer = null
+        }
+    }
+
+    private suspend fun getReady(current: Game): Boolean {
         val romId = RommSync.romId(current) ?: return true
         val files = RommGameFiles(applicationContext)
         val switch = SwitchAddon.isSwitch(current)
@@ -273,6 +323,7 @@ class GameDetailActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) { SwitchAddon.ensureInstalled(this@GameDetailActivity, current) }
                         ?: run {
                             set(p.copy(core = StepState.DONE, bios = StepState.WORKING))
+                            wakeAddon()
                             withContext(Dispatchers.IO) { SwitchAddon.ensureKeys(applicationContext, current) }
                         }
                 if (problem != null) {
@@ -296,9 +347,11 @@ class GameDetailActivity : ComponentActivity() {
             }
 
             set(p.copy(bios = StepState.DONE, game = StepState.WORKING))
+            if (show) DownloadService.start(applicationContext, current.title)
             withContext(Dispatchers.IO) {
                 files.onProgress = { done, total ->
                     if (cancelPrep) throw RommException("Cancelled")
+                    DownloadService.progress(applicationContext, done, total)
                     runOnUiThread { if (prep != null) prep = prep?.copy(doneBytes = done, totalBytes = total) }
                 }
                 files.prepare(romId, current.systemId)
@@ -309,6 +362,8 @@ class GameDetailActivity : ComponentActivity() {
         } catch (e: Throwable) {
             Timber.e(e, "Couldn't get the game ready")
             prep = null
+            // Cancelled: clear the half-finished copy. Anything else keeps it, so Play carries on from there
+            if (cancelPrep) withContext(Dispatchers.IO) { if (!files.isDownloaded(romId)) files.remove(romId) }
             status = if (cancelPrep) "Download cancelled." else "Couldn't get this game ready: ${e.message}"
             return false
         }
@@ -503,6 +558,11 @@ class GameDetailActivity : ComponentActivity() {
         data: Intent?,
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_WAKE_ADDON) {
+            // No answer at all means it closed before it could give one
+            addonAnswer?.complete(data.takeIf { resultCode == Activity.RESULT_OK })
+            return
+        }
         if (requestCode != BaseGameActivity.REQUEST_PLAY_GAME) return
         lifecycleScope.launch {
             val current = game ?: return@launch
@@ -512,6 +572,12 @@ class GameDetailActivity : ComponentActivity() {
             if (switch && reason != null) {
                 status = reason
                 return@launch
+            }
+            var crash: String? = null
+            if (switch) {
+                // Running again for the save; it also knows whether the game crashed
+                val last = runCatching { wakeAddon() }.onFailure { Timber.w(it, "Add-on didn't start for the save") }.getOrNull()
+                if (last != null && last.getLongExtra("lastExitAt", 0L) >= launchedAt) crash = last.getStringExtra("lastExit")
             }
             @Suppress("NAME_SHADOWING")
             val resultCode = if (switch) Activity.RESULT_OK else resultCode
@@ -536,7 +602,7 @@ class GameDetailActivity : ComponentActivity() {
                                 "Couldn't sync with RomM after playing: ${it.message}"
                             }
                     }
-                status = note ?: ""
+                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it)." }, note).joinToString(" ")
             }
             refreshOnTv()
             refreshDetail()
@@ -1361,6 +1427,7 @@ class GameDetailActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val REQUEST_WAKE_ADDON = 4107
         private const val EXTRA_GAME_ID = "game_id"
 
         private val Ground = RommSignInActivity.Ground
