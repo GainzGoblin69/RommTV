@@ -256,8 +256,13 @@ class GameDetailActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try {
             if (!getReady(current)) return false
-            // Android doesn't let an app in the background open a game, so wait until you're back
+            // Android doesn't let an app in the background open a game, so say it's ready and wait until you're back
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                DownloadService.stop(applicationContext)
+                DownloadService.ready(applicationContext, current.title)
+            }
             untilOnScreen()
+            DownloadService.clearReady(applicationContext)
             if (SwitchAddon.isSwitch(current)) wakeAddon()
             return true
         } catch (e: RommException) {
@@ -268,6 +273,15 @@ class GameDetailActivity : ComponentActivity() {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             DownloadService.stop(applicationContext)
         }
+    }
+
+    /** So a download's progress, and "ready to play", can show while you're in another app. */
+    private fun askForNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || com.swordfish.lemuroid.lib.romm.Device.isTv(this)) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        @Suppress("DEPRECATION")
+        requestPermissions(arrayOf(permission), REQUEST_NOTIFICATIONS)
     }
 
     private suspend fun untilOnScreen() {
@@ -347,7 +361,10 @@ class GameDetailActivity : ComponentActivity() {
             }
 
             set(p.copy(bios = StepState.DONE, game = StepState.WORKING))
-            if (show) DownloadService.start(applicationContext, current.title)
+            if (show) {
+                askForNotifications()
+                DownloadService.start(applicationContext, current.title, current.id)
+            }
             withContext(Dispatchers.IO) {
                 files.onProgress = { done, total ->
                     if (cancelPrep) throw RommException("Cancelled")
@@ -1142,7 +1159,15 @@ class GameDetailActivity : ComponentActivity() {
                         cancelPrep = true
                         status = "Cancelling…"
                     }
-                    Text("The game starts by itself when everything is ready.", color = Quiet, fontSize = 13.sp)
+                    Text(
+                        if (com.swordfish.lemuroid.lib.romm.Device.isTv(this@GameDetailActivity)) {
+                            "The game starts by itself when everything is ready."
+                        } else {
+                            "You can use other apps or turn the screen off; the download keeps going. The game starts when you're back here."
+                        },
+                        color = Quiet,
+                        fontSize = 13.sp,
+                    )
                 }
             }
         }
@@ -1428,6 +1453,7 @@ class GameDetailActivity : ComponentActivity() {
 
     companion object {
         private const val REQUEST_WAKE_ADDON = 4107
+        private const val REQUEST_NOTIFICATIONS = 4108
         private const val EXTRA_GAME_ID = "game_id"
 
         private val Ground = RommSignInActivity.Ground
@@ -1439,6 +1465,14 @@ class GameDetailActivity : ComponentActivity() {
         private val Quiet = RommSignInActivity.Quiet
         private val Lime = RommSignInActivity.Lime
         private val Green = RommSignInActivity.Green
+
+        /** Brings this game's page back if it's still open, else opens it. */
+        fun returnIntent(
+            context: Context,
+            gameId: Int,
+        ): Intent =
+            Intent(context, GameDetailActivity::class.java).putExtra(EXTRA_GAME_ID, gameId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         fun launch(
             context: Context,

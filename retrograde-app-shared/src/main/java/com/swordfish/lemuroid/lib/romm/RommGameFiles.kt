@@ -85,10 +85,44 @@ class RommGameFiles(context: Context) {
 
     fun isOnUsb(romId: Int): Boolean = usbStorage?.let { File(File(it.root, romId.toString()), READY_MARKER).exists() } ?: false
 
-    /** Returns the file to start the core with (the .cue / .m3u for disc games, else the game itself). */
+    /**
+     * Returns the file to start the core with (the .cue / .m3u for disc games, else the game itself). If this game is
+     * already downloading (you left its page and came back), this joins that download instead of starting a second one.
+     */
     fun prepare(
         romId: Int,
         systemId: String,
+    ): File {
+        val mine = Running()
+        while (true) {
+            val other = running.putIfAbsent(romId, mine) ?: break
+            while (running[romId] === other) {
+                try {
+                    if (other.total > 0) onProgress?.invoke(other.done, other.total)
+                } catch (e: RommException) {
+                    // Cancelled from this page: stop the download itself, and wait until it has let go of the file
+                    other.cancelled = true
+                    while (running[romId] === other) Thread.sleep(100)
+                    throw e
+                }
+                Thread.sleep(500)
+            }
+            other.error?.let { throw it }
+        }
+        try {
+            return download(romId, systemId, mine)
+        } catch (e: Throwable) {
+            mine.error = e
+            throw e
+        } finally {
+            running.remove(romId, mine)
+        }
+    }
+
+    private fun download(
+        romId: Int,
+        systemId: String,
+        mine: Running,
     ): File {
         findReady(romId)?.let { found ->
             val marker = File(found, READY_MARKER)
@@ -131,6 +165,9 @@ class RommGameFiles(context: Context) {
             val dest = File(dir, name)
             if (size <= 0 || dest.length() != size) {
                 client.downloadResuming(client.romFileUrl(id, name), dest, size) { done, _ ->
+                    if (mine.cancelled) throw RommException("Cancelled")
+                    mine.total = total
+                    mine.done = doneBefore + done
                     onProgress?.invoke(doneBefore + done, total)
                 }
             }
@@ -360,6 +397,19 @@ class RommGameFiles(context: Context) {
         /** The last game handed to the emulator in this process, so a load error can say which file and clear it. */
         @Volatile
         var lastPrepared: Pair<Int, File>? = null
+
+        /** A download in progress, by game id. */
+        private class Running {
+            @Volatile var done = 0L
+
+            @Volatile var total = 0L
+
+            @Volatile var cancelled = false
+
+            @Volatile var error: Throwable? = null
+        }
+
+        private val running = java.util.concurrent.ConcurrentHashMap<Int, Running>()
 
         @Volatile
         private var idsCache: Pair<Long, Set<Int>>? = null

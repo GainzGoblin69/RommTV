@@ -8,6 +8,11 @@ import android.os.Bundle
 class TVLauncherActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Already open: go back to where you were (a download, a game) instead of starting over at the home screen
+        if (!isTaskRoot) {
+            finish()
+            return
+        }
         startActivity(
             Intent(this, MainTVActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),

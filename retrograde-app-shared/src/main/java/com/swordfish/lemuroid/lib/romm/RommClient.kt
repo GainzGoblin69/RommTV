@@ -424,7 +424,8 @@ class RommClient(private val session: RommSession) {
             val before = temp.length()
             try {
                 fetchInto(url, temp, onProgress, resume = true)
-                break
+                if (size <= 0 || temp.length() >= size) break
+                throw java.io.EOFException("The connection closed early")
             } catch (e: RommException) {
                 throw e
             } catch (e: java.io.IOException) {
