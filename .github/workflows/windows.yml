@@ -64,6 +64,17 @@ jobs:
             desktop/build/pictures
             desktop/build/reports/tests
 
+      # Pictures of the screens from a test build, to look over before anything goes out
+      - name: Share test pictures
+        if: github.ref == 'refs/heads/test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows-test --yes --cleanup-tag 2>/dev/null || true
+          sleep 5
+          gh release create windows-test build/pictures/*.png --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Windows test pictures" --notes "Temporary: screens from a test build, with made-up games."
+
       # A release of its own: "latest" is what the Android app updates itself from
       - name: Publish
         if: github.ref == 'refs/heads/main'
