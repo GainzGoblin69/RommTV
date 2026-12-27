@@ -254,7 +254,8 @@ class GameDetailActivity : ComponentActivity() {
     private suspend fun prepare(current: Game): Boolean {
         val romId = RommSync.romId(current) ?: return true
         val files = RommGameFiles(applicationContext)
-        val show = withContext(Dispatchers.IO) { !files.isDownloaded(romId) }
+        val switch = SwitchAddon.isSwitch(current)
+        val show = withContext(Dispatchers.IO) { !files.isDownloaded(romId) } || (switch && !SwitchAddon.isInstalled(this))
         cancelPrep = false
         var p = Prep()
 
@@ -266,6 +267,20 @@ class GameDetailActivity : ComponentActivity() {
             val config = coresSelection.getCoreConfigForSystem(GameSystem.findById(current.systemId))
             set(p.copy(core = StepState.WORKING))
             withContext(Dispatchers.IO) { coreUpdater.downloadCores(applicationContext, listOf(config.coreID)) }
+            if (switch) {
+                // The add-on app, then your keys and firmware, all from your own server
+                val problem =
+                    withContext(Dispatchers.IO) { SwitchAddon.ensureInstalled(this@GameDetailActivity, current) }
+                        ?: run {
+                            set(p.copy(core = StepState.DONE, bios = StepState.WORKING))
+                            withContext(Dispatchers.IO) { SwitchAddon.ensureKeys(applicationContext, current) }
+                        }
+                if (problem != null) {
+                    prep = null
+                    status = problem
+                    return false
+                }
+            }
 
             set(p.copy(core = StepState.DONE, bios = StepState.WORKING))
             val missing =
@@ -490,9 +505,20 @@ class GameDetailActivity : ComponentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != BaseGameActivity.REQUEST_PLAY_GAME) return
         lifecycleScope.launch {
+            val current = game ?: return@launch
+            // The Switch add-on only says it's done; if it never got going, it says why
+            val switch = SwitchAddon.isSwitch(current)
+            val reason = data?.getStringExtra("reason")
+            if (switch && reason != null) {
+                status = reason
+                return@launch
+            }
+            @Suppress("NAME_SHADOWING")
+            val resultCode = if (switch) Activity.RESULT_OK else resultCode
+            @Suppress("NAME_SHADOWING")
+            val data = if (switch) Intent().putExtra(BaseGameActivity.PLAY_GAME_RESULT_GAME, current) else data
             runCatching { gameLaunchTaskHandler.handleGameFinish(false, this@GameDetailActivity, resultCode, data) }
             ChannelUpdateWork.enqueue(applicationContext)
-            val current = game ?: return@launch
             val info = detail
             if (resultCode == Activity.RESULT_OK && info != null) {
                 // Sync the save and states, and report how long you played
@@ -706,8 +732,8 @@ class GameDetailActivity : ComponentActivity() {
                         ) {
                             TvButton("Play", primary = true, modifier = Modifier.focusRequester(playFocus)) { play(true) }
                             TvButton("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { showSaves = true }
-                            TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
-                            if (info != null && supportsMultiplayer(info)) {
+                            if (!SwitchAddon.isSwitch(current)) TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
+                            if (info != null && supportsMultiplayer(info) && !SwitchAddon.isSwitch(current)) {
                                 TvButton(
                                     "Play online" + (if (openRooms > 0) " ($openRooms room" + (if (openRooms == 1) "" else "s") + " open)" else ""),
                                 ) { NetplayActivity.launch(this@GameDetailActivity, info.id) }

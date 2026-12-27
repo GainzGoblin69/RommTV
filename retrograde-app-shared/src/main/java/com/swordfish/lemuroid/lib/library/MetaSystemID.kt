@@ -133,6 +133,11 @@ enum class MetaSystemID(val titleResId: Int, val imageResId: Int, val systemIDs:
         R.drawable.game_system_n64,
         listOf(SystemID.WII),
     ),
+    SWITCH(
+        R.string.game_system_title_switch,
+        R.drawable.game_system_n64,
+        listOf(SystemID.SWITCH),
+    ),
     ;
 
     fun color(): Int {
@@ -171,6 +176,7 @@ enum class MetaSystemID(val titleResId: Int, val imageResId: Int, val systemIDs:
                 SystemID.SATURN -> SATURN
                 SystemID.GAMECUBE -> GAMECUBE
                 SystemID.WII -> WII
+                SystemID.SWITCH -> SWITCH
             }
         }
     }

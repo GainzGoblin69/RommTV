@@ -23,6 +23,7 @@ object PlatformIcons {
             SystemID.SATURN -> listOf("saturn")
             SystemID.GAMECUBE -> listOf("ngc", "gamecube")
             SystemID.WII -> listOf("wii")
+            SystemID.SWITCH -> listOf("switch")
             SystemID.NINTENDO_3DS -> listOf("3ds", "n3ds")
             SystemID.ATARI2600 -> listOf("atari2600")
             SystemID.ATARI7800 -> listOf("atari7800")

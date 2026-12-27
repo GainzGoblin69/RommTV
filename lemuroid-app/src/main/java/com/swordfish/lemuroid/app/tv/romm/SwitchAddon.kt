@@ -1,0 +1,353 @@
+package com.swordfish.lemuroid.app.tv.romm
+
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import com.swordfish.lemuroid.app.shared.game.BaseGameActivity
+import com.swordfish.lemuroid.lib.library.SystemID
+import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommFirmware
+import com.swordfish.lemuroid.lib.romm.RommGameFiles
+import com.swordfish.lemuroid.lib.romm.RommSession
+import kotlinx.coroutines.delay
+import timber.log.Timber
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.zip.ZipInputStream
+
+/**
+ * Switch games run in a separate add-on app that isn't part of RomM TV. Whoever runs the RomM server puts the
+ * add-on ("RommTV-Switch.apk") with their own prod.keys and firmware in the Switch platform's firmware on their
+ * server; RomM TV installs it from there, hands it those files, the game and its save, and starts it.
+ */
+object SwitchAddon {
+    private const val PACKAGE = "com.gainzgoblin.rommtv.sw"
+    private const val LAUNCHER_SUFFIX = ".RommLaunchActivity"
+    private const val APK_PREFIX = "rommtv-switch"
+    private const val PREFS = "switch_addon"
+    private const val INSTALL_WAIT_MILLIS = 180_000L
+    private val BRIDGE: Uri = Uri.parse("content://$PACKAGE.bridge")
+
+    fun isSwitch(game: Game) = game.systemId == SystemID.SWITCH.dbname
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** When the add-on was last installed or updated, or null if it isn't installed. */
+    private fun installedAt(context: Context): Long? =
+        try {
+            context.packageManager.getPackageInfo(PACKAGE, 0).lastUpdateTime
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+
+    fun isInstalled(context: Context) = installedAt(context) != null
+
+    // ---- talking to the add-on (blocking)
+
+    private fun call(
+        context: Context,
+        method: String,
+        arg: String? = null,
+    ): Bundle {
+        val result =
+            context.contentResolver.call(BRIDGE, method, arg, null)
+                ?: throw IllegalStateException("The Switch add-on didn't answer")
+        if (!result.getBoolean("ok")) throw IllegalStateException(result.getString("error") ?: "The Switch add-on had a problem")
+        return result
+    }
+
+    private fun send(
+        context: Context,
+        file: File,
+        name: String,
+    ) {
+        val out = context.contentResolver.openOutputStream(Uri.withAppendedPath(BRIDGE, name), "w") ?: error("The Switch add-on didn't take $name")
+        out.use { o -> file.inputStream().use { it.copyTo(o) } }
+    }
+
+    // ---- getting ready
+
+    private fun firmware(
+        context: Context,
+        game: Game,
+    ): List<RommFirmware> {
+        val platform = RommGameFiles.platformId(Uri.parse(game.fileUri)) ?: return emptyList()
+        return RommClient(RommSession(context)).firmware(platform)
+    }
+
+    private fun List<RommFirmware>.apk() = firstOrNull { it.fileName.startsWith(APK_PREFIX, true) && it.fileName.endsWith(".apk", true) }
+
+    /**
+     * Installs the add-on from the server if it's missing, or when the server has a different one than last time.
+     * Android asks the player to confirm. Returns a problem to show, or null when it's ready.
+     */
+    suspend fun ensureInstalled(
+        activity: Activity,
+        game: Game,
+    ): String? {
+        val files = runCatching { firmware(activity, game) }
+        val before = installedAt(activity)
+        val apk = files.getOrNull()?.apk()
+        if (before != null) {
+            // Installed and nothing newer (or the server can't be reached): use what's there
+            val last = prefs(activity).getString("apk", null)
+            if (apk == null || last == null || last == apk.md5) return null
+        }
+        files.exceptionOrNull()?.let { return "Couldn't check your RomM server for the Switch add-on: ${it.message}" }
+        if (apk == null) {
+            return "Switch games need the RomM TV Switch add-on. Upload RommTV-Switch.apk to the Switch platform's firmware in RomM, then try again."
+        }
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+            }
+            return "Allow RomM TV to install apps, then come back and choose Play again."
+        }
+        val temp = File(activity.cacheDir, "switch-addon.apk")
+        try {
+            val client = RommClient(RommSession(activity))
+            client.download(client.firmwareUrl(apk), temp)
+            AppUpdater.commit(activity, temp, PACKAGE)
+        } finally {
+            temp.delete()
+        }
+        val deadline = System.currentTimeMillis() + INSTALL_WAIT_MILLIS
+        while (System.currentTimeMillis() < deadline) {
+            val now = installedAt(activity)
+            if (now != null && now != before) {
+                prefs(activity).edit().putString("apk", apk.md5.orEmpty()).apply()
+                return null
+            }
+            delay(700)
+        }
+        return if (before != null) null else "The Switch add-on wasn't installed. Choose Play to try again."
+    }
+
+    /** Hands the add-on the owner's keys (and firmware, if there is one) from the server. Blocking. */
+    fun ensureKeys(
+        context: Context,
+        game: Game,
+    ): String? {
+        val status = call(context, "status")
+        if (status.getBoolean("keys") && status.getBoolean("firmware")) return null
+        val files =
+            runCatching { firmware(context, game) }.getOrElse {
+                return if (status.getBoolean("keys")) null else "Couldn't get the Switch keys from your RomM server: ${it.message}"
+            }
+        val work = File(context.cacheDir, "switch-setup")
+        work.deleteRecursively()
+        work.mkdirs()
+        try {
+            val client = RommClient(RommSession(context))
+
+            fun fetch(
+                f: RommFirmware,
+                name: String,
+            ) = File(work, name).also { client.download(client.firmwareUrl(f), it) }
+
+            val zips = files.filter { it.fileName.endsWith(".zip", true) }
+            val keyZip = zips.firstOrNull { "key" in it.fileName.lowercase() }
+            if (!status.getBoolean("keys")) {
+                files.firstOrNull { it.fileName.endsWith("prod.keys", true) }?.let { fetch(it, "prod.keys") }
+                files.firstOrNull { it.fileName.endsWith("title.keys", true) }?.let { fetch(it, "title.keys") }
+                if (!File(work, "prod.keys").exists() && keyZip != null) unzipKeys(fetch(keyZip, "keys.zip"), work)
+                if (File(work, "prod.keys").length() == 0L) {
+                    return "Your prod.keys file isn't in RomM's firmware for the Switch platform. Upload it there (not as a game), then try again."
+                }
+                send(context, File(work, "prod.keys"), "prod.keys")
+                File(work, "title.keys").takeIf { it.length() > 0 }?.let { send(context, it, "title.keys") }
+                call(context, "installKeys")
+            }
+            if (!status.getBoolean("firmware")) {
+                // Many games run without it, so a problem here doesn't stop the game
+                val zip =
+                    zips.filter { it != keyZip }.let { rest -> rest.firstOrNull { "firmware" in it.fileName.lowercase() } ?: rest.maxByOrNull { it.size } }
+                if (zip != null) {
+                    runCatching {
+                        send(context, fetch(zip, "firmware.zip"), "firmware.zip")
+                        call(context, "installFirmware")
+                    }.onFailure { Timber.w(it, "Couldn't install the Switch firmware") }
+                }
+            }
+            return null
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    private fun unzipKeys(
+        zip: File,
+        into: File,
+    ) {
+        ZipInputStream(zip.inputStream().buffered()).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                val name = entry.name.substringAfterLast('/').lowercase()
+                if (name == "prod.keys" || name == "title.keys") File(into, name).outputStream().use { input.copyTo(it) }
+            }
+        }
+    }
+
+    // ---- saves (see FolderSaves)
+
+    /** The game's id, read by the add-on from the game file and remembered. */
+    private fun programId(
+        context: Context,
+        game: Game,
+    ): String {
+        prefs(context).getString("id:" + game.fileUri, null)?.let { return it }
+        val uri = shareGame(context, game)
+        val id = call(context, "programId", uri.toString()).getString("programId") ?: error("The game has no id")
+        prefs(context).edit().putString("id:" + game.fileUri, id).apply()
+        return id
+    }
+
+    /** Fetches this game's save into [bundle]. False when there's no save yet; throws if the add-on can't say. */
+    fun packSave(
+        context: Context,
+        game: Game,
+        bundle: File,
+    ): Boolean {
+        val packed = call(context, "packSave", programId(context, game))
+        if (packed.getInt("files") == 0) {
+            bundle.delete()
+            return false
+        }
+        bundle.parentFile?.mkdirs()
+        val temp = File(bundle.parentFile, bundle.name + ".tmp")
+        val input = context.contentResolver.openInputStream(Uri.withAppendedPath(BRIDGE, "save-out.zip")) ?: error("The add-on gave no save")
+        input.use { i -> temp.outputStream().use { i.copyTo(it) } }
+        // Only replace the bundle when the save actually changed, so its date means "last saved"
+        if (!bundle.exists() || !temp.readBytes().contentEquals(bundle.readBytes())) {
+            temp.copyTo(bundle, overwrite = true)
+            bundle.setLastModified(packed.getLong("modified"))
+        }
+        temp.delete()
+        return true
+    }
+
+    fun unpackSave(
+        context: Context,
+        game: Game,
+        bundle: File,
+    ) {
+        send(context, bundle, "save-in.zip")
+        call(context, "unpackSave", programId(context, game))
+    }
+
+    // ---- starting a game
+
+    private fun gameFile(
+        context: Context,
+        game: Game,
+    ): File? = RommSync.romId(game)?.let { RommGameFiles(context).primaryFile(it) }
+
+    /** Lets the add-on (and nothing else) read this one game file. */
+    private fun shareGame(
+        context: Context,
+        game: Game,
+    ): Uri {
+        val romId = RommSync.romId(game) ?: error("This game isn't from RomM")
+        val file = gameFile(context, game) ?: error("The game isn't downloaded yet")
+        val uri =
+            Uri.Builder().scheme("content").authority(context.packageName + ".games")
+                .appendPath(romId.toString()).appendPath(file.name).build()
+        context.grantUriPermission(PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return uri
+    }
+
+    /** Starts the game; the result comes back to [activity] like any other game's. */
+    fun launch(
+        activity: Activity,
+        game: Game,
+    ) {
+        val launcher =
+            activity.packageManager.getPackageInfo(PACKAGE, PackageManager.GET_ACTIVITIES).activities
+                ?.firstOrNull { it.name.endsWith(LAUNCHER_SUFFIX) }?.name
+                ?: error("The Switch add-on is out of date")
+        val intent =
+            Intent(Intent.ACTION_VIEW)
+                .setClassName(PACKAGE, launcher)
+                .setDataAndType(shareGame(activity, game), "application/octet-stream")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.runOnUiThread {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, BaseGameActivity.REQUEST_PLAY_GAME)
+        }
+    }
+}
+
+/** Serves one downloaded game file to the Switch add-on, read-only, and only when it's been given permission. */
+class SwitchGameProvider : ContentProvider() {
+    private fun file(uri: Uri): File {
+        val parts = uri.pathSegments
+        val romId = parts.firstOrNull()?.toIntOrNull() ?: throw FileNotFoundException()
+        val file = RommGameFiles(context!!).primaryFile(romId) ?: throw FileNotFoundException()
+        if (parts.size != 2 || parts[1] != file.name) throw FileNotFoundException()
+        return file
+    }
+
+    override fun onCreate() = true
+
+    override fun openFile(
+        uri: Uri,
+        mode: String,
+    ): ParcelFileDescriptor {
+        if (mode != "r") throw FileNotFoundException("Read only")
+        return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val file = file(uri)
+        val columns = projection?.map { it }?.toTypedArray() ?: arrayOf("_display_name", "_size")
+        return MatrixCursor(columns).apply {
+            addRow(
+                columns.map {
+                    when (it) {
+                        "_display_name", "document_id" -> file.name
+                        "_size" -> file.length()
+                        "mime_type" -> "application/octet-stream"
+                        "last_modified" -> file.lastModified()
+                        else -> null
+                    }
+                }.toTypedArray(),
+            )
+        }
+    }
+
+    override fun getType(uri: Uri) = "application/octet-stream"
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ) = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ) = 0
+}

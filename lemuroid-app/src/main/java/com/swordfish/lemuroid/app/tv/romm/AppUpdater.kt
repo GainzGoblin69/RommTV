@@ -128,7 +128,7 @@ object AppUpdater {
                                 }
                             }
                         }
-                        commit(activity, apk)
+                        commit(activity, apk, activity.packageName)
                     }.onFailure { Timber.e(it, "Update failed") }.isSuccess
                 }
             progress.dismiss()
@@ -136,13 +136,15 @@ object AppUpdater {
         }
     }
 
-    private fun commit(
+    /** Asks Android to install [apk] (as [packageName]); its confirmation screen follows. */
+    fun commit(
         context: Context,
         apk: File,
+        packageName: String,
     ) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(context.packageName)
+        params.setAppPackageName(packageName)
         val sessionId = installer.createSession(params)
         installer.openSession(sessionId).use { session ->
             session.openWrite("update", 0, apk.length()).use { out ->

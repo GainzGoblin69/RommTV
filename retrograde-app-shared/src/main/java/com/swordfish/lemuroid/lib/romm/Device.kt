@@ -43,6 +43,10 @@ object Device {
     /** Whether GameCube, Wii and 3DS are listed: on powerful devices, or when switched on in Settings. */
     val showsDemandingConsoles: Boolean get() = powerful || showAll
 
+    /** Switch games need the add-on app, which only installs on 64-bit ARM devices with Android 13 or later. */
+    val canRunSwitch: Boolean
+        get() = showsDemandingConsoles && android.os.Build.VERSION.SDK_INT >= 33 && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
+
     val showAllConsoles: Boolean get() = showAll
 
     fun setShowAllConsoles(

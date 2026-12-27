@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,9 @@ jobs:
           name: RommTV-build-${{ github.run_number }}
           path: out/RommTV.apk
 
+      # Only main reaches everyone's app; the test branch just checks that it builds
       - name: Publish as the latest release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

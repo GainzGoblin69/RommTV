@@ -37,7 +37,7 @@ object FolderSaves {
     fun is3ds(game: Game) = game.systemId == SystemID.NINTENDO_3DS.dbname
 
     /** Games whose saves are handled here instead of as one save file. */
-    fun handles(game: Game) = isGameCube(game) || isWii(game) || is3ds(game)
+    fun handles(game: Game) = isGameCube(game) || isWii(game) || is3ds(game) || SwitchAddon.isSwitch(game)
 
     /** Citra's SD card, where 3DS saves live (it uses all-zero console ids). */
     private fun sdRoot(context: Context) =
@@ -127,6 +127,7 @@ object FolderSaves {
         game: Game,
         bundle: File,
     ): Boolean {
+        if (SwitchAddon.isSwitch(game)) return SwitchAddon.packSave(context, game, bundle)
         val code = gameCode(context, game) ?: return false.also { bundle.delete() }
         val root = rootFor(context, game)
         val files =
@@ -165,6 +166,7 @@ object FolderSaves {
         game: Game,
         bundle: File,
     ) {
+        if (SwitchAddon.isSwitch(game)) return SwitchAddon.unpackSave(context, game, bundle)
         val wii = isWii(game)
         val threeDs = is3ds(game)
         val root = rootFor(context, game)

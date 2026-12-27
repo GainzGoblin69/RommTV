@@ -1385,6 +1385,26 @@ data class GameSystem(
                             scanByPathAndSupportedExtensions = true,
                         ),
                 ),
+                GameSystem(
+                    SystemID.SWITCH,
+                    "Nintendo - Nintendo Switch",
+                    R.string.game_system_title_switch,
+                    R.string.game_system_abbr_switch,
+                    listOf(
+                        SystemCoreConfig(
+                            CoreID.SWITCH_ADDON,
+                            controllerConfigs = hashMapOf(0 to arrayListOf(ControllerConfigs.MODERN_ANALOG)),
+                        ),
+                    ),
+                    uniqueExtensions = listOf("nsp", "xci"),
+                    supportedExtensions = listOf("nsp", "xci", "nsz", "xcz", "nca", "nro"),
+                    scanOptions =
+                        ScanOptions(
+                            scanByFilename = false,
+                            scanByUniqueExtension = true,
+                            scanByPathAndSupportedExtensions = true,
+                        ),
+                ),
             )
 
         private val byIdCache by lazy { mapOf(*SYSTEMS.map { it.id.dbname to it }.toTypedArray()) }

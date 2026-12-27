@@ -28,6 +28,12 @@
     <!-- In-app updates from GitHub -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- The separate add-on app that runs Switch games, signed with the same key -->
+    <uses-permission android:name="com.gainzgoblin.rommtv.sw.BRIDGE" />
+    <queries>
+        <package android:name="com.gainzgoblin.rommtv.sw" />
+    </queries>
+
     <application
         android:name="com.swordfish.lemuroid.app.LemuroidApplication"
         android:allowBackup="true"
@@ -184,6 +190,12 @@
             android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:theme="@style/LemuroidLeanbackTheme" />
+
+        <provider
+            android:name="com.swordfish.lemuroid.app.tv.romm.SwitchGameProvider"
+            android:authorities="${applicationId}.games"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <receiver
             android:name=".app.tv.romm.AppUpdater$InstallResultReceiver"

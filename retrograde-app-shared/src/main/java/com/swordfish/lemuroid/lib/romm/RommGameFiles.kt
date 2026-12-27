@@ -121,7 +121,9 @@ class RommGameFiles(context: Context) {
                 .ifEmpty { throw RommException("This game has no game files on the server, only extras like artwork") }
 
         val total = files.sumOf { it.third }
-        makeRoom(target, total * 2, keep = romId)
+        // Room for the download, plus room to unpack it when it's an archive
+        val packed = files.any { (_, name, _) -> File(name).extension.lowercase() in setOf("zip", "7z") }
+        makeRoom(target, if (packed) total * 2 else total, keep = romId)
 
         var doneBefore = 0L
         files.forEach { (id, name, size) ->

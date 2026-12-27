@@ -30,4 +30,5 @@ enum class SystemID(val dbname: String) {
     SATURN("saturn"),
     GAMECUBE("gc"),
     WII("wii"),
+    SWITCH("switch"),
 }

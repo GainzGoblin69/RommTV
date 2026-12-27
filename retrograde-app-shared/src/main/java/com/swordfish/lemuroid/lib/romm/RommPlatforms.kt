@@ -28,6 +28,8 @@ object RommPlatforms {
             "gamecube" to SystemID.GAMECUBE,
             "gc" to SystemID.GAMECUBE,
             "wii" to SystemID.WII,
+            "switch" to SystemID.SWITCH,
+            "nintendo-switch" to SystemID.SWITCH,
             // Sega
             "genesis" to SystemID.GENESIS,
             "megadrive" to SystemID.GENESIS,
@@ -89,6 +91,7 @@ object RommPlatforms {
             slug?.lowercase()?.let { bySlug[it] }
                 ?: fsSlug?.lowercase()?.let { bySlug[it] }
                 ?: return null
+        if (system == SystemID.SWITCH && !Device.canRunSwitch) return null
         return if (system in HEAVY && !Device.showsDemandingConsoles) null else system
     }
 }

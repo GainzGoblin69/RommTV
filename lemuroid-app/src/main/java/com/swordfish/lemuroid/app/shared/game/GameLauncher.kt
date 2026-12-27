@@ -79,6 +79,13 @@ class GameLauncher(
         leanback: Boolean,
     ) {
         GlobalScope.launch {
+            if (com.swordfish.lemuroid.app.tv.romm.SwitchAddon.isSwitch(game)) {
+                runCatching { com.swordfish.lemuroid.app.tv.romm.SwitchAddon.launch(activity, game) }.onFailure {
+                    timber.log.Timber.e(it, "Couldn't start the Switch add-on")
+                    activity.runOnUiThread { activity.displayToast("Couldn't start this game: ${it.message}") }
+                }
+                return@launch
+            }
             val system = GameSystem.findById(game.systemId)
             val coreConfig = coresSelection.getCoreConfigForSystem(system)
             gameLaunchTaskHandler.handleGameStart(activity.applicationContext)

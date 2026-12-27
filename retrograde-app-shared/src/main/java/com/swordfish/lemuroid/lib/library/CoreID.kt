@@ -128,6 +128,13 @@ enum class CoreID(
         "Dolphin",
         "libdolphin_libretro_android.so",
     ),
+
+    // Not a core: Switch games run in a separate add-on app (see SwitchAddon). Nothing is downloaded for it.
+    SWITCH_ADDON(
+        "switch_addon",
+        "RomM TV Switch add-on",
+        "",
+    ),
     ;
 
     companion object {

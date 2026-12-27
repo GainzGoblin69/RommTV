@@ -373,7 +373,12 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
     ): RommLocalSave? {
         val file = saveFile(game)
         val gameCube = FolderSaves.handles(game)
-        if (gameCube && !runCatching { FolderSaves.pack(appContext, game, file) }.getOrDefault(false)) return null
+        if (SwitchAddon.isSwitch(game)) {
+            // If the add-on can't answer, stop: "no save here" would let RomM's copy replace one that exists
+            if (!FolderSaves.pack(appContext, game, file)) return null
+        } else if (gameCube && !runCatching { FolderSaves.pack(appContext, game, file) }.getOrDefault(false)) {
+            return null
+        }
         if (!file.exists() || file.length() == 0L) return null
         return RommLocalSave(
             romId = info.id,
@@ -469,6 +474,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 "gamecube" to listOf("dolphin"),
                 "gc" to listOf("dolphin"),
                 "wii" to listOf("dolphin"),
+                "switch" to listOf("switch"),
                 "3ds" to listOf("citra"),
                 "n3ds" to listOf("citra"),
                 "new-nintendo-3ds" to listOf("citra"),

@@ -69,6 +69,7 @@ object ShaderChooser {
             SystemID.SATURN -> ShaderConfig.CRT
             SystemID.GAMECUBE -> ShaderConfig.Default
             SystemID.WII -> ShaderConfig.Default
+            SystemID.SWITCH -> ShaderConfig.Default
         }
     }
 
@@ -296,6 +297,7 @@ object ShaderChooser {
             SystemID.SATURN -> upscale32Bits
             SystemID.GAMECUBE -> modern
             SystemID.WII -> modern
+            SystemID.SWITCH -> modern
         }
     }
 }
