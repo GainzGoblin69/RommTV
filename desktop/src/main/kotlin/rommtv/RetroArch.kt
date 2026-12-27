@@ -30,11 +30,14 @@ class RetroArch {
             fetch("$BUILDBOT/stable/$version/windows/x86_64/RetroArch.7z", archive) { d, t -> onStep("Getting RetroArch", d, t) }
             onStep("Unpacking RetroArch", 0, 0)
             val unpacked = File(root, "app.new").apply { deleteRecursively() }
-            // The archive holds one folder; its contents become app/
-            Archives.extract(archive) { path -> Archives.inside(unpacked, path.replace('\\', '/').substringAfter('/', "")) }
-            if (!File(unpacked, "retroarch.exe").exists()) throw RommException("RetroArch's download had no program in it")
+            Archives.extract(archive, unpacked)
+            // The archive holds one folder with everything in it
+            val program =
+                unpacked.walkTopDown().maxDepth(2).firstOrNull { it.name == "retroarch.exe" }?.parentFile
+                    ?: throw RommException("RetroArch's download had no program in it")
             File(root, "app").deleteRecursively()
-            if (!unpacked.renameTo(File(root, "app"))) throw RommException("Couldn't put RetroArch in place")
+            if (!program.renameTo(File(root, "app"))) throw RommException("Couldn't put RetroArch in place")
+            unpacked.deleteRecursively()
             archive.delete()
         }
         if (!core(console).exists()) {
@@ -42,9 +45,12 @@ class RetroArch {
             fetch("$BUILDBOT/nightly/windows/x86_64/latest/${console.core}_libretro.dll.zip", zip) { d, t ->
                 onStep("Getting the ${console.name} emulator", d, t)
             }
-            val temp = File(cores, "${console.core}.new")
-            Archives.extract(zip) { if (it.endsWith(".dll")) temp else null }
-            if (!temp.renameTo(core(console))) throw RommException("Couldn't put the ${console.name} emulator in place")
+            val unpacked = File(Dirs.temp, console.core)
+            Archives.extract(zip, unpacked)
+            if (!File(unpacked, core(console).name).renameTo(core(console))) {
+                throw RommException("Couldn't put the ${console.name} emulator in place")
+            }
+            unpacked.deleteRecursively()
             zip.delete()
         }
     }

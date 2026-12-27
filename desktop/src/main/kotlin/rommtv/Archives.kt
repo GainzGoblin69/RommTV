@@ -1,75 +1,47 @@
 package rommtv
 
-import net.sf.sevenzipjbinding.ExtractAskMode
-import net.sf.sevenzipjbinding.ExtractOperationResult
-import net.sf.sevenzipjbinding.IArchiveExtractCallback
-import net.sf.sevenzipjbinding.IInArchive
-import net.sf.sevenzipjbinding.ISequentialOutStream
-import net.sf.sevenzipjbinding.PropID
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.File
 import java.io.IOException
-import java.io.OutputStream
-import java.io.RandomAccessFile
+import java.util.zip.ZipFile
 
-/** Unpacks .zip and .7z files. */
+/** Unpacks .zip files with Java, and .7z files with 7-Zip's own small program (7zr.exe, included in the app). */
 object Archives {
-    /** [target] says where an entry (its path inside the archive) goes, or null to leave it out. */
-    fun extract(archive: File, target: (String) -> File?) {
-        // 7-Zip's own code needs far more stack than Java threads have: on a normal one, RetroArch's archive crashes it
-        var problem: Throwable? = null
-        val worker = Thread(null, { runCatching { unpack(archive, target) }.onFailure { problem = it } }, "unpack", 256L * 1024 * 1024)
-        worker.start()
-        worker.join()
-        problem?.let { throw IOException("Couldn't unpack ${archive.name}: ${it.message}", it) }
+    /** Unpacks [archive] into [into], which is emptied first, keeping its folders. */
+    fun extract(archive: File, into: File) {
+        into.deleteRecursively()
+        into.mkdirs()
+        if (archive.extension.equals("7z", true)) unpack7z(archive, into) else unzip(archive, into)
     }
 
-    private fun unpack(archive: File, target: (String) -> File?) {
-        RandomAccessFile(archive, "r").use { raf ->
-            SevenZip.openInArchive(null, RandomAccessFileInStream(raf)).use { open ->
-                val out = Extractor(open, target)
-                open.extract(null, false, out)
-                out.failed?.let { throw IOException("Couldn't unpack $it from ${archive.name}") }
+    private fun unzip(archive: File, into: File) {
+        val root = into.canonicalPath + File.separator
+        ZipFile(archive).use { zip ->
+            for (entry in zip.entries()) {
+                if (entry.isDirectory) continue
+                val path = entry.name.replace('\\', '/').split('/').filter { it.isNotBlank() && it != "." }.joinToString("/") { if (it == "..") it else Dirs.safeName(it) }
+                val file = File(into, path).canonicalFile
+                if (!file.path.startsWith(root)) throw IOException("${archive.name} has a file with an unsafe name")
+                file.parentFile.mkdirs()
+                zip.getInputStream(entry).use { input -> file.outputStream().use { input.copyTo(it) } }
             }
         }
     }
 
-    private class Extractor(val archive: IInArchive, val target: (String) -> File?) : IArchiveExtractCallback {
-        var failed: String? = null
-        private var current: OutputStream? = null
-        private var name = ""
-
-        override fun getStream(index: Int, mode: ExtractAskMode): ISequentialOutStream? {
-            if (mode != ExtractAskMode.EXTRACT || archive.getProperty(index, PropID.IS_FOLDER) == true) return null
-            name = archive.getStringProperty(index, PropID.PATH).orEmpty()
-            val file = target(name) ?: return null
-            file.parentFile.mkdirs()
-            val stream = file.outputStream().buffered(256 * 1024)
-            current = stream
-            return ISequentialOutStream { data ->
-                stream.write(data)
-                data.size
-            }
-        }
-
-        override fun prepareOperation(mode: ExtractAskMode) = Unit
-
-        override fun setOperationResult(result: ExtractOperationResult) {
-            val open = current ?: return
-            current = null
-            open.close()
-            if (result != ExtractOperationResult.OK && failed == null) failed = name
-        }
-
-        override fun setTotal(total: Long) = Unit
-
-        override fun setCompleted(complete: Long) = Unit
+    private fun unpack7z(archive: File, into: File) {
+        val log = File(Dirs.temp, "7z.txt")
+        val process =
+            ProcessBuilder(tool().path, "x", "-y", "-bd", "-o${into.path}", "--", archive.path)
+                .redirectErrorStream(true).redirectOutput(log).start()
+        process.outputStream.close()
+        val code = process.waitFor()
+        // 1 is only a warning
+        if (code > 1) throw IOException("Couldn't unpack ${archive.name} (7-Zip error $code)")
     }
 
-    /** Where [path] lands under [root], refusing names that would escape it. */
-    fun inside(root: File, path: String): File? {
-        val file = File(root, path.replace('\\', '/').trimStart('/')).canonicalFile
-        return file.takeIf { it.path.startsWith(root.canonicalPath + File.separator) }
+    private fun tool(): File {
+        val bytes = Archives::class.java.getResource("/7zr.exe")!!.readBytes()
+        val file = File(Dirs.base, "7zr.exe")
+        if (file.length() != bytes.size.toLong()) file.writeBytes(bytes)
+        return file
     }
 }

@@ -45,7 +45,14 @@ class GameFiles(private val client: RommClient) {
         }
         if (!console.keepZipped) {
             dir.listFiles()!!.filter { it.extension.lowercase() in ARCHIVES }.forEach { archive ->
-                Archives.extract(archive) { File(dir, Dirs.safeName(it.replace('\\', '/').substringAfterLast('/'))) }
+                val unpacked = File(dir, "unpacking")
+                Archives.extract(archive, unpacked)
+                unpacked.walkTopDown().filter { it.isFile }.toList().forEach { file ->
+                    val dest = File(dir, file.name)
+                    dest.delete()
+                    if (!file.renameTo(dest)) throw RommException("Couldn't put ${file.name} in place")
+                }
+                unpacked.deleteRecursively()
                 archive.delete()
             }
         }

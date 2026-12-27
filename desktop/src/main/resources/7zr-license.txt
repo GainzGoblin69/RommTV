@@ -1,0 +1,2 @@
+7zr.exe is the standalone console version of 7-Zip 25.01, copyright (C) 1999-2025 Igor Pavlov, from
+https://github.com/ip7z/7zip. It is free software under the GNU LGPL 2.1 or later; its source is at that address.
