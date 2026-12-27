@@ -225,6 +225,35 @@ object SwitchAddon {
         }
     }
 
+    // ---- Low / Medium / High / Max, chosen for each game
+
+    private const val DEFAULT_PRESET = "medium"
+
+    fun preset(
+        context: Context,
+        game: Game,
+    ): String = prefs(context).getString("preset:" + game.fileUri, null) ?: DEFAULT_PRESET
+
+    fun setPreset(
+        context: Context,
+        game: Game,
+        id: String,
+    ) = prefs(context).edit().putString("preset:" + game.fileUri, id).apply()
+
+    /** The presets and what each means on this screen. Blocking. */
+    fun presets(context: Context): List<Pair<String, String>> {
+        val b = call(context, "presets")
+        return b.getStringArray("ids").orEmpty().zip(b.getStringArray("titles").orEmpty())
+    }
+
+    /** Sets the emulator up for this game. Blocking. */
+    fun applyPreset(
+        context: Context,
+        game: Game,
+    ) {
+        call(context, "applyPreset", preset(context, game))
+    }
+
     // ---- graphics drivers (blocking)
 
     class Drivers(

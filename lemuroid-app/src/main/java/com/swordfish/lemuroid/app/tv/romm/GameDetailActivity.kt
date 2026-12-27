@@ -286,6 +286,46 @@ class GameDetailActivity : ComponentActivity() {
 
     private var driverProblem: String? = null
 
+    /** Low, Medium, High or Max for this game, with the graphics driver behind a button. */
+    private fun chooseGraphics() {
+        val current = game ?: return
+        if (busy) return
+        if (!SwitchAddon.isInstalled(this)) {
+            status = "Choose Play first: that installs the Switch add-on."
+            return
+        }
+        busy = true
+        status = "Checking graphics options…"
+        lifecycleScope.launch {
+            val found =
+                runCatching {
+                    wakeAddon()
+                    withContext(Dispatchers.IO) { SwitchAddon.presets(applicationContext) }
+                }
+            busy = false
+            status = ""
+            val presets =
+                found.getOrElse {
+                    status = "Couldn't get the graphics options. The Switch add-on may need updating: choose Play to check."
+                    return@launch
+                }
+            if (isFinishing) return@launch
+            android.app.AlertDialog.Builder(this@GameDetailActivity)
+                .setTitle("Graphics for ${current.title}")
+                .setSingleChoiceItems(
+                    presets.map { it.second }.toTypedArray(),
+                    presets.indexOfFirst { it.first == SwitchAddon.preset(applicationContext, current) },
+                ) { dialog, which ->
+                    dialog.dismiss()
+                    SwitchAddon.setPreset(applicationContext, current, presets[which].first)
+                    status = "${presets[which].second.substringBefore(':')} graphics, from the next time you play."
+                }
+                .setNeutralButton("Driver") { _, _ -> chooseDriver() }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+    }
+
     /** Which graphics driver Switch games use, and clearing the shaders they've built. */
     private fun chooseDriver() {
         if (busy) return
@@ -410,6 +450,8 @@ class GameDetailActivity : ComponentActivity() {
                                 SwitchAddon.ensureKeys(applicationContext, current).also {
                                     // Without it the game still runs, on the device's own driver
                                     if (it == null) {
+                                        runCatching { SwitchAddon.applyPreset(applicationContext, current) }
+                                            .onFailure { e -> Timber.w(e, "Couldn't set the graphics preset") }
                                         driverProblem =
                                             runCatching { SwitchAddon.prepareDriver(applicationContext) }
                                                 .onFailure { e -> Timber.w(e, "Couldn't set the graphics driver") }
@@ -697,7 +739,7 @@ class GameDetailActivity : ComponentActivity() {
                                 "Couldn't sync with RomM after playing: ${it.message}"
                             }
                     }
-                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it). Playing again may get further; if not, try another graphics driver." }, note).joinToString(" ")
+                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it). Playing again may get further; if not, try lower Graphics or another driver there." }, note).joinToString(" ")
             }
             refreshOnTv()
             refreshDetail()
@@ -894,7 +936,7 @@ class GameDetailActivity : ComponentActivity() {
                             TvButton("Play", primary = true, modifier = Modifier.focusRequester(playFocus)) { play(true) }
                             TvButton("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { showSaves = true }
                             if (SwitchAddon.isSwitch(current)) {
-                                TvButton("Graphics driver") { chooseDriver() }
+                                TvButton("Graphics") { chooseGraphics() }
                             } else {
                                 TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
                             }
