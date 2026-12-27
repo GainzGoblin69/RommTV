@@ -23,7 +23,9 @@ import kotlinx.coroutines.delay
 import timber.log.Timber
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /**
  * Switch games run in a separate add-on app that isn't part of RomM TV. Whoever runs the RomM server puts the
@@ -172,9 +174,12 @@ object SwitchAddon {
                 // Many games run without it, so a problem here doesn't stop the game
                 val zip =
                     zips.filter { it != keyZip }.let { rest -> rest.firstOrNull { "firmware" in it.fileName.lowercase() } ?: rest.maxByOrNull { it.size } }
-                if (zip != null) {
+                val loose = files.filter { it.fileName.endsWith(".nca", true) }
+                if (zip != null || loose.isNotEmpty()) {
                     runCatching {
-                        send(context, fetch(zip, "firmware.zip"), "firmware.zip")
+                        val packed =
+                            if (zip != null) fetch(zip, "firmware.zip") else zipLoose(loose, File(work, "firmware.zip")) { fetch(it, "part.nca") }
+                        send(context, packed, "firmware.zip")
                         call(context, "installFirmware")
                     }.onFailure { Timber.w(it, "Couldn't install the Switch firmware") }
                 }
@@ -183,6 +188,25 @@ object SwitchAddon {
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /** Firmware kept as separate .nca files on the server, made into the one zip the add-on takes. */
+    private fun zipLoose(
+        files: List<RommFirmware>,
+        into: File,
+        fetch: (RommFirmware) -> File,
+    ): File {
+        ZipOutputStream(into.outputStream().buffered()).use { zip ->
+            zip.setLevel(0)
+            files.forEach { f ->
+                val part = fetch(f)
+                zip.putNextEntry(ZipEntry(f.fileName.substringAfterLast('/')))
+                part.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                part.delete()
+            }
+        }
+        return into
     }
 
     private fun unzipKeys(
