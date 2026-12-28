@@ -42,6 +42,10 @@ jobs:
       - name: Build the installer
         run: gradle packageMsi createDistributable -PbuildNumber=${{ github.run_number }} --stacktrace --no-daemon
 
+      - name: Make the installer keep an older version's saves
+        shell: pwsh
+        run: ./keep-data.ps1 (Get-ChildItem build/compose/binaries/main/msi/*.msi)[0].FullName
+
       - name: Check that the built app opens
         run: |
           mkdir -p build/pictures
