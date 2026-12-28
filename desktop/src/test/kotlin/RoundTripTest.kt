@@ -194,7 +194,7 @@ class RoundTripTest {
         val rom = Library(client).refresh { _, _ -> }.single()
         val console = Consoles.find("switch", "switch")!!
         val player = Player(client, GameFiles(client), RetroArch(), Sync(session, client))
-        player.switch.command = { listOf("cmd", "/c", File(Dirs.base, "switch/app/RommTV-Switch.cmd").path) }
+        player.switch.command = { listOf("cmd", "/c", "RommTV-Switch.cmd") } // it starts in the add-on's folder
 
         fun play() = player.play(rom, console, { text, _, _ -> println("  $text") }, { error("No choice expected") }).also { println("-> $it") }
 
