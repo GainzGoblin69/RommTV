@@ -66,7 +66,7 @@ object Covers {
         }
 
     private fun decode(file: File, svg: Boolean): Painter =
-        if (svg) file.inputStream().use { loadSvgPainter(it, Density(2f)) } else BitmapPainter(bitmap(file))
+        if (svg) loadSvgPainter(Svg.plain(file.readBytes()).inputStream(), Density(2f)) else BitmapPainter(bitmap(file))
 
     fun bitmap(file: File): ImageBitmap = Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap()
 }

@@ -1,3 +1,11 @@
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.loadSvgPainter
+import com.swordfish.lemuroid.lib.romm.RommClient
+import okhttp3.Request
+import rommtv.ui.Svg
+import kotlin.test.assertTrue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
@@ -44,6 +52,27 @@ class PicturesTest {
         return ByteArrayOutputStream().also { ImageIO.write(image, "jpg", it) }.toByteArray()
     }
 
+    /** RomM's own icon, so these pictures show what people see. */
+    private fun realIcon(name: String): ByteArray? =
+        runCatching {
+            val request = Request.Builder().url("https://raw.githubusercontent.com/rommapp/romm/master/frontend/assets/platforms/$name").build()
+            RommClient.http.newCall(request).execute().use { if (it.isSuccessful) it.body!!.bytes() else null }
+        }.getOrNull()
+
+    @Test
+    fun iconsKeepTheirColors() {
+        val real = listOf("nes", "snes", "gb", "gbc", "gba", "n64", "genesis", "gamegear", "psx", "lynx").mapNotNull { name -> realIcon("$name.svg")?.let { name to it } }
+        println("Checked ${real.size} of RomM's icons")
+        for ((name, svg) in real + ("stand-in" to STAND_IN.toByteArray())) {
+            val scene = ImageComposeScene(100, 100) { Image(loadSvgPainter(Svg.plain(svg).inputStream(), Density(2f)), null, Modifier.fillMaxSize()) }
+            val picture = ImageIO.read(scene.render().encodeToData()!!.bytes.inputStream())
+            scene.close()
+            val dots = (0 until 100).flatMap { x -> (0 until 100).map { y -> Color(picture.getRGB(x, y), true) } }.filter { it.alpha > 200 }
+            val colored = dots.count { maxOf(it.red, it.green, it.blue) > 60 }
+            assertTrue(dots.isNotEmpty() && colored * 4 > dots.size, "$name is drawn black: $colored of ${dots.size}")
+        }
+    }
+
     @Test
     fun draw() {
         Dirs.base = Files.createTempDirectory("rommtv").toFile()
@@ -54,7 +83,7 @@ class PicturesTest {
             val icon = path.endsWith(".svg")
             val bytes =
                 if (icon) {
-                    """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="6" y="12" width="36" height="24" rx="8" fill="#8FDC4E"/></svg>""".toByteArray()
+                    realIcon(path.substringAfterLast("/")) ?: STAND_IN.toByteArray()
                 } else {
                     art(path.filter { it.isDigit() }.toIntOrNull() ?: 3, if ("shot" in path) 640 else 300, if ("shot" in path) 360 else 400)
                 }
@@ -125,3 +154,7 @@ class PicturesTest {
         server.stop(0)
     }
 }
+
+/** Colored the way RomM's icons are: by a style sheet inside the file. */
+private const val STAND_IN =
+    """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><style>.cls-1, .cls-2 { fill: #000; } .cls-1 { fill: #8FDC4E; }</style></defs><rect class="cls-1" x="6" y="12" width="36" height="24" rx="8"/></svg>"""
