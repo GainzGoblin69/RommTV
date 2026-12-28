@@ -51,6 +51,7 @@ jobs:
 
       # Installs the version people have now, gives it some data, then updates it the way the app does
       - name: Check that updating keeps your data
+        timeout-minutes: 8
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,7 +68,8 @@ jobs:
           $msi = (Get-ChildItem build/compose/binaries/main/msi/*.msi)[0].FullName
           $app = (Get-ChildItem build/compose/binaries/main/app -Recurse -Filter "RomM TV.exe")[0].FullName
           $before = (Get-Item $installed.FullName).LastWriteTime
-          Start-Process $app -ArgumentList "--install-update `"$msi`"" -Wait
+          # No -Wait: that would also wait for the app the update opens again
+          Start-Process $app -ArgumentList "--install-update `"$msi`""
           for ($i = 0; $i -lt 60; $i++) { Start-Sleep 3; if (Get-Process "RomM TV" -ErrorAction SilentlyContinue) { break } }
           Start-Sleep 5
           $running = Get-Process "RomM TV" -ErrorAction SilentlyContinue
