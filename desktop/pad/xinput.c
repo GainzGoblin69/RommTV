@@ -135,6 +135,8 @@ static BOOL CALLBACK begin(INIT_ONCE *o, void *p, void **c)
     HANDLE t;
     UINT n = GetSystemDirectoryW(path, MAX_PATH);
     (void)o; (void)p; (void)c;
+    /* The thread below never ends, so this must stay loaded whatever the program does */
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)(void *)watch, &real);
     InitializeCriticalSection(&lock);
     looked = CreateEventW(NULL, TRUE, FALSE, NULL);
     game = GetEnvironmentVariableA("ROMM_PAD", NULL, 0) != 0;
