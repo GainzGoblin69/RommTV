@@ -47,6 +47,9 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
 
         if (console.addon) switch.unpack(rom, game, save)
 
+        // Joy-Cons as real Switch controllers, with their motion, for this game only
+        val joyCons = if (console.addon) JoyCons.use(JoyCons.SWITCH) else null
+
         onStep("Playing", 0, 0)
         val start = System.currentTimeMillis()
         val earlier = sync.pendingPlays(rom.id)
@@ -56,6 +59,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             if (console.addon) switch.run(rom, game) { LastSpot.watch(it, rom.id) } else retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
+        if (console.addon) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
         onStep("Sending your save to RomM", 0, 0)
@@ -74,7 +78,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                     "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
                 },
             )
-        return listOfNotNull(problem?.message?.let { "$it." }, synced ?: note).joinToString(" ")
+        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, synced ?: note).joinToString(" ")
     }
 
     /** Sends saves that didn't make it earlier. Returns how many games are still waiting. */

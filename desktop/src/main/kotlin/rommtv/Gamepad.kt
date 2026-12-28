@@ -42,9 +42,15 @@ object Gamepad {
             var held = 0
             var repeatAt = 0L
             while (true) {
-                val index = (0..3).firstOrNull { input.XInputGetState(it, state) == 0 }
-                if (connected != (index != null)) connected = index != null
-                val key = if (index == null) 0 else key(state)
+                // Any controller can use the menus: whichever has something pressed
+                var found = false
+                var key = 0
+                for (i in 0..3) {
+                    if (key != 0 || input.XInputGetState(i, state) != 0) continue
+                    found = true
+                    key = key(state)
+                }
+                if (connected != found) connected = found
                 val now = System.currentTimeMillis()
                 val isSteam = pad?.first?.RommSteamPad() == 1
                 if (steam != isSteam) {
@@ -66,7 +72,7 @@ object Gamepad {
                     repeatAt = now + 110
                 }
                 // Looking for a controller that isn't there is slow for Windows, so do it less often
-                Thread.sleep(if (index == null) 1500 else 16)
+                Thread.sleep(if (!found) 1500 else 16)
             }
         }
     }

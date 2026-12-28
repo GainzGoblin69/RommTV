@@ -7,6 +7,7 @@ import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.GameFiles
 import rommtv.Gamepad
+import rommtv.JoyCons
 import rommtv.Library
 import rommtv.Player
 import rommtv.RetroArch
@@ -202,8 +203,35 @@ class RoundTripTest {
             val file = File(Dirs.temp, "check.zip").apply { writeBytes(server.saves.last().bytes) }
             return java.util.zip.ZipFile(file).use { z -> z.entries().asSequence().associate { it.name to String(z.getInputStream(it).readBytes()) } }
         }
+        // A stand-in for Switch 2 Connect Slim, which writes down the modes it's asked for
+        val slim = Files.createTempDirectory("slim é").toFile()
+        JoyCons.folder = slim
+        JoyCons.settle = 0
+        assertEquals(null, JoyCons.use(JoyCons.SWITCH), "Not on this PC: nothing to do")
+        File(slim, "romm-start.json").writeText("""{"command": ["none"], "cwd": "."}""")
+        val modes = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var trouble = ""
+
+        fun report(id: String) = File(slim, "romm-status.json").writeText("""{"pid": ${ProcessHandle.current().pid()}, "mode": "x", "request": "$id", "ok": ${trouble.isEmpty()}, "error": "$trouble", "players": 1}""")
+        report("none")
+        kotlin.concurrent.thread(isDaemon = true) {
+            var last = ""
+            while (true) {
+                Thread.sleep(20)
+                val ask = runCatching { org.json.JSONObject(File(slim, "romm-request.json").readText()) }.getOrNull() ?: continue
+                if (ask.getString("id") == last) continue
+                last = ask.getString("id")
+                modes += ask.getString("mode")
+                report(last)
+            }
+        }
         assertTrue("synced" in play())
         assertEquals(mapOf("account/progress.bin" to "x"), latest())
+        Thread.sleep(200)
+        assertEquals(listOf("Switch 1", "Xbox"), modes.toList(), "Real Switch controllers for the game, then back")
+        trouble = "needs a driver"
+        assertTrue("needs a driver" in JoyCons.use(JoyCons.SWITCH)!!)
+        trouble = ""
         assertEquals("switch" to "autosave", server.saves.last().let { it.emulator to it.slot })
 
         // From the phone, whose files say the same thing in slightly different bytes
@@ -216,6 +244,10 @@ class RoundTripTest {
         player.switch.pack(rom, player.files.primary(rom.id)!!, bundle)
         assertTrue(same.contentEquals(bundle.readBytes()), "Nothing changed, so nothing to send")
         assertEquals(count, server.saves.size)
+
+        JoyCons.release()
+        assertFalse(File(slim, "romm-request.json").exists())
+        JoyCons.folder = null
 
         // A new version of the add-on replaces the program and leaves the save
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", (script + "\r\nrem newer").toByteArray())

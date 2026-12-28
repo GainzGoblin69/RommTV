@@ -29,6 +29,7 @@ fun main(args: Array<String>) {
     }
     Gamepad.start()
     Sounds.load()
+    if ("--picture" !in args) JoyCons.open()
     // The build checks the packaged app really opens: it takes a picture of itself and closes
     val picture = args.indexOf("--picture").takeIf { it >= 0 }?.let { File(args[it + 1]) }
     application {

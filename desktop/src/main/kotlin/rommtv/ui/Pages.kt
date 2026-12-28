@@ -1,5 +1,6 @@
 package rommtv.ui
 
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import rommtv.Console
 import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.Gamepad
+import rommtv.JoyCons
 import rommtv.LastSpot
 import rommtv.Settings
 import rommtv.Version
@@ -290,8 +292,15 @@ private class Setting(val title: String, val value: String, val about: String, v
 @Composable
 fun SettingsPage(state: AppState) {
     var checked by remember { mutableStateOf("") }
+    var joyCons by remember { mutableStateOf(if (JoyCons.installed) JoyCons.about() else null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1500)
+            if (JoyCons.installed) joyCons = withContext(Dispatchers.IO) { JoyCons.about() }
+        }
+    }
     val settings =
-        listOf(
+        listOfNotNull(
             Setting("Check for updates", checked.ifBlank { if (state.update != null) "Build ${state.update} is ready" else "You have build ${Version.build}" }, "Gets the newest version, installs it and opens the app again.") {
                 if (state.update != null) {
                     state.installUpdate()
@@ -318,6 +327,12 @@ fun SettingsPage(state: AppState) {
                     else -> "Xbox-style controllers and the Steam Controller work in the menus."
                 },
             ) { },
+            joyCons?.let { (value, about) ->
+                Setting("Joy-Con 2", value, about) {
+                    JoyCons.automatic = !JoyCons.automatic
+                    joyCons = JoyCons.about()
+                }
+            },
             Setting("Emulator settings", "Opens RetroArch", "Controllers, shaders and everything else. Your changes are kept.") {
                 val opened = runCatching { state.retroArch.openMenu() }.getOrNull()
                 if (opened == null) state.note = "Play a game first: that sets RetroArch up."
