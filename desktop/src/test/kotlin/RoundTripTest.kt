@@ -62,7 +62,7 @@ class RoundTripTest {
         val player = Player(client, GameFiles(client), retroArch, sync)
 
         fun play(choice: Boolean? = null) =
-            player.play(rom, console, { text, d, t -> if (d == t || t == 0L) println("  $text") }) { choice }.also { println("-> $it") }
+            player.play(rom, console, { text, d, t -> if (d == t || t == 0L) println("  $text") }, { choice }).also { println("-> $it") }
 
         play()
         assertEquals(1, server.saves.size, "First time: the new save goes up")
