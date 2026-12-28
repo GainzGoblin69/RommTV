@@ -85,6 +85,30 @@ jobs:
           if ($entries.Count -gt 1) { throw "Both versions are installed" }
           if (-not $running) { throw "The app didn't open again" }
 
+      - name: Check that installing by hand over an older version keeps your data
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $data = "$env:LOCALAPPDATA\RomM TV"; $new = "$env:LOCALAPPDATA\RomM TV Data"
+          Get-Process "RomM TV" -ErrorAction SilentlyContinue | Stop-Process -Force
+          $msi = (Get-ChildItem build/compose/binaries/main/msi/*.msi)[0].FullName
+          Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait
+          Remove-Item -Recurse -Force $new, $data -ErrorAction SilentlyContinue
+          Start-Process msiexec -ArgumentList "/i `"$PWD\old\RommTV-Windows.msi`" /qn" -Wait
+          if (-not (Test-Path "$data\RomM TV.exe")) { throw "The older version didn't install" }
+          New-Item -ItemType Directory -Force "$data\saves\7" | Out-Null
+          Set-Content "$data\saves\7\old.srm" "beside the program"
+          Set-Content "$data\pending.json" "[]"
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$PWD\byhand.log`"" -Wait -PassThru
+          Write-Host "Installer result: $($p.ExitCode)"
+          Write-Host "By hand: save still there after installing: $(Test-Path "$data\saves\7\old.srm")  waiting list: $(Test-Path "$data\pending.json")"
+          Select-String -Path "$PWD\byhand.log" -Pattern "RemoveFolderEx|old\.srm|pending\.json" | Select-Object -First 15 | ForEach-Object { Write-Host "LOG $($_.Line)" }
+          Start-Process "$data\RomM TV.exe"
+          Start-Sleep 15
+          Get-Process "RomM TV" -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host "By hand: moved after opening: $(Test-Path "$new\saves\7\old.srm")"
+          if (-not (Test-Path "$new\saves\7\old.srm")) { throw "Installing by hand lost the saves" }
+
       - name: Collect
         run: |
           mkdir -p out
