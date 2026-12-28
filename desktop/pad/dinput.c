@@ -12,10 +12,10 @@
 
 typedef struct { IDirectInput8WVtbl *lpVtbl; IDirectInput8W *real; LONG refs; BOOL wide; } Input;
 
-/* A wired Xbox 360 controller's, which RetroArch has button settings for */
+/* A wired Xbox 360 controller's, which RetroArch takes for an Xbox-style one. SteamPad.kt adds button settings for NAME. */
 static const GUID product = {0x028E045E, 0, 0, {0, 0, 'P', 'I', 'D', 'V', 'I', 'D'}};
 static const GUID instance = {0x526F6D4D, 0x5456, 0x5041, {0x44, 1, 2, 3, 4, 5, 6, 7}};
-#define NAME "Controller (XBOX 360 For Windows)"
+#define NAME "Steam Controller (RomM TV)"
 #define WIDEN2(x) L##x
 #define WIDEN(x) WIDEN2(x)
 #define REAL(p) (((Input *)(p))->real)

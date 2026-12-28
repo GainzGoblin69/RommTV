@@ -1,0 +1,294 @@
+package rommtv
+
+import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommException
+import com.swordfish.lemuroid.lib.romm.RommFirmware
+import com.swordfish.lemuroid.lib.romm.RommRom
+import timber.log.Timber
+import java.awt.GraphicsEnvironment
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+/**
+ * Switch games run in a separate add-on that isn't part of RomM TV, as on Android (see SwitchAddon there). Whoever
+ * runs the RomM server keeps it ("RommTV-Switch-Windows.7z"), with their own prod.keys and firmware, in the Switch
+ * platform's firmware. Saves travel in the same form as Android's, so they carry on between the two.
+ */
+class SwitchGames(private val client: RommClient) {
+    private val root get() = File(Dirs.base, "switch").apply { mkdirs() }
+    private val app get() = File(root, "app")
+
+    /** The add-on keeps everything of its own (keys, firmware, saves, shaders) here. */
+    private val user get() = File(app, "user")
+    private val version get() = File(root, "version.txt")
+
+    /** What starts the add-on. The automatic test puts a stand-in here. */
+    var command: () -> List<String> = { listOf(File(app, "RommTV-Switch.exe").path) }
+
+    private class Game(val id: String, val saves: Map<String, File>)
+
+    private val known = mutableMapOf<Int, Game>()
+
+    val isInstalled get() = version.exists()
+
+    // ---- getting ready
+
+    private fun RommFirmware.fingerprint() = "${md5.orEmpty()}-$size"
+
+    /** The add-on, the owner's keys and the firmware, from the server. */
+    fun ensure(rom: RommRom, onStep: (String, Long, Long) -> Unit) {
+        val answer = runCatching { client.firmware(rom.platformId) }
+        val files = answer.getOrNull()
+        val addon = files?.firstOrNull { it.fileName.startsWith("RommTV-Switch-Windows", true) && it.fileName.endsWith(".7z", true) }
+        if (!isInstalled || (addon != null && version.readText() != addon.fingerprint())) {
+            if (files == null) throw RommException("Couldn't check your RomM server for the Switch add-on: ${answer.exceptionOrNull()?.message}")
+            if (addon == null) {
+                throw RommException("Switch games need the RomM TV Switch add-on for Windows. Put RommTV-Switch-Windows.7z in the Switch platform's firmware in RomM, then try again.")
+            }
+            onStep("Getting the Switch add-on", 0, 0)
+            val archive = File(Dirs.temp, "switch-addon.7z")
+            client.download(client.firmwareUrl(addon), archive)
+            val fresh = File(root, "app.new")
+            Archives.extract(archive, fresh)
+            archive.delete()
+            if (fresh.list().isNullOrEmpty()) throw RommException("The Switch add-on's file is empty")
+            // Only the program is replaced: "user" has the keys and the saves
+            app.mkdirs()
+            app.listFiles()!!.filter { it.name != "user" }.forEach { if (!it.deleteRecursively()) throw RommException("Couldn't update the Switch add-on. Is a Switch game still open?") }
+            fresh.listFiles()!!.filter { it.name != "user" }.forEach { it.copyRecursively(File(app, it.name), overwrite = true) }
+            fresh.deleteRecursively()
+            version.writeText(addon.fingerprint())
+        }
+        user.mkdirs()
+        val keys = File(user, "keys/prod.keys")
+        if (keys.length() == 0L) {
+            onStep("Setting up", 0, 0)
+            installKeys(files ?: throw RommException("Couldn't get the Switch keys from your RomM server: ${answer.exceptionOrNull()?.message}"), keys)
+        }
+        val registered = File(user, "nand/system/Contents/registered")
+        if (files != null && registered.list().isNullOrEmpty()) {
+            // Many games run without it, so a problem here doesn't stop the game
+            runCatching { installFirmware(files, registered, onStep) }.onFailure { Timber.w(it, "Couldn't install the Switch firmware") }
+        }
+    }
+
+    private fun List<RommFirmware>.zips() = filter { it.fileName.endsWith(".zip", true) }
+
+    private fun List<RommFirmware>.keyZip() = zips().firstOrNull { "key" in it.fileName.lowercase() }
+
+    private fun installKeys(files: List<RommFirmware>, keys: File) {
+        keys.parentFile.mkdirs()
+        val temp = File(Dirs.temp, "switch-keys.zip")
+        try {
+            for (name in listOf("title.keys", "prod.keys")) {
+                val dest = File(keys.parentFile, name)
+                files.firstOrNull { it.fileName.endsWith(name, true) }?.let { client.download(client.firmwareUrl(it), dest) }
+            }
+            if (keys.length() == 0L) {
+                files.keyZip()?.let { zip ->
+                    client.download(client.firmwareUrl(zip), temp)
+                    ZipFile(temp).use { z ->
+                        z.entries().asSequence().filter { !it.isDirectory }.forEach { e ->
+                            val name = e.name.substringAfterLast('/').lowercase()
+                            if (name == "prod.keys" || name == "title.keys") z.getInputStream(e).use { i -> File(keys.parentFile, name).outputStream().use { i.copyTo(it) } }
+                        }
+                    }
+                }
+            }
+        } finally {
+            temp.delete()
+        }
+        if (keys.length() == 0L) {
+            throw RommException("Your prod.keys file isn't in RomM's firmware for the Switch platform. Upload it there (not as a game), then try again.")
+        }
+    }
+
+    private fun installFirmware(files: List<RommFirmware>, registered: File, onStep: (String, Long, Long) -> Unit) {
+        val zip = (files.zips() - setOfNotNull(files.keyZip())).let { rest -> rest.firstOrNull { "firmware" in it.fileName.lowercase() } ?: rest.maxByOrNull { it.size } }
+        val loose = files.filter { it.fileName.endsWith(".nca", true) }
+        if (zip == null && loose.isEmpty()) return
+        onStep("Getting the Switch firmware", 0, 0)
+        // Complete before it's put in place: half a firmware is worse than none
+        val fresh = File(root, "firmware.new").apply { deleteRecursively(); mkdirs() }
+        val temp = File(Dirs.temp, "switch-firmware.zip")
+        try {
+            if (zip != null) {
+                client.download(client.firmwareUrl(zip), temp)
+                ZipFile(temp).use { z ->
+                    z.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".nca", true) }.forEach { e ->
+                        z.getInputStream(e).use { i -> File(fresh, Dirs.safeName(e.name.substringAfterLast('/'))).outputStream().use { i.copyTo(it) } }
+                    }
+                }
+            } else {
+                loose.forEachIndexed { n, f ->
+                    onStep("Getting the Switch firmware", n.toLong(), loose.size.toLong())
+                    client.download(client.firmwareUrl(f), File(fresh, Dirs.safeName(f.fileName.substringAfterLast('/'))))
+                }
+            }
+            check(!fresh.list().isNullOrEmpty()) { "There's no firmware in that file" }
+            registered.deleteRecursively()
+            fresh.copyRecursively(registered, overwrite = true)
+        } finally {
+            temp.delete()
+            fresh.deleteRecursively()
+        }
+    }
+
+    /** Asks the add-on what the game is, which needs the keys. */
+    private fun ask(rom: RommRom, game: File): Game {
+        known[rom.id]?.let { return it }
+        val answer = File(Dirs.temp, "switch-info.txt").apply { delete() }
+        val process = start(listOf(game.path), mapOf("ROMM_INFO" to answer.path))
+        if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw RommException("The Switch add-on is taking too long to start")
+        }
+        if (!answer.exists()) throw RommException("The Switch add-on couldn't start (code ${process.exitValue()})")
+        val said = answer.readLines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=').trim() }
+        if (said["keys"] == "0") {
+            // So a corrected file is fetched next time
+            File(user, "keys/prod.keys").delete()
+            throw RommException("The prod.keys file in RomM is missing something, or isn't a prod.keys file")
+        }
+        val id = said["id"].orEmpty()
+        if (id.isBlank() || id.all { it == '0' }) throw RommException("Couldn't read this game with your keys. It may need newer ones")
+        val path = said["save"]?.trim('/', '\\')?.takeIf { it.isNotBlank() } ?: throw RommException("Couldn't find this game's save folder")
+        val mine = File(user, "nand/$path")
+        // The few games that save for the whole console, not for one player
+        val device = File(mine.parentFile.parentFile, "0".repeat(32) + "/" + mine.name)
+        return Game(id, mapOf("account" to mine, "device" to device)).also { known[rom.id] = it }
+    }
+
+    private fun start(args: List<String>, env: Map<String, String>): Process =
+        ProcessBuilder(command() + args).directory(app)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+            .apply { environment() += env }.start()
+
+    // ---- saves
+
+    private fun contents(zip: File): Map<String, Long> =
+        ZipFile(zip).use { z -> z.entries().asSequence().filter { !it.isDirectory }.associate { it.name to it.crc } }
+
+    private fun contents(game: Game): Map<String, Long> =
+        game.saves.flatMap { (kind, folder) ->
+            folder.walkTopDown().filter { it.isFile }.map { f ->
+                "$kind/${f.relativeTo(folder).invariantSeparatorsPath}" to CRC32().apply { update(f.readBytes()) }.value
+            }
+        }.toMap()
+
+    /** Packs the game's save into [bundle]. Left alone when nothing changed, so the same save stays the same file everywhere. */
+    fun pack(rom: RommRom, game: File, bundle: File) {
+        val info = ask(rom, game)
+        val now = contents(info)
+        if (now.isEmpty()) {
+            bundle.delete()
+            return
+        }
+        if (bundle.exists() && runCatching { contents(bundle) }.getOrNull() == now) return
+        val temp = File(bundle.path + ".tmp").apply { parentFile.mkdirs() }
+        var newest = 0L
+        ZipOutputStream(temp.outputStream().buffered()).use { zip ->
+            info.saves.forEach { (kind, folder) ->
+                folder.walkTopDown().filter { it.isFile }.sortedBy { it.path }.forEach { f ->
+                    zip.putNextEntry(ZipEntry(kind + "/" + f.relativeTo(folder).invariantSeparatorsPath).apply { time = ZIP_TIME })
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                    newest = maxOf(newest, f.lastModified())
+                }
+            }
+        }
+        temp.copyTo(bundle, overwrite = true)
+        temp.delete()
+        bundle.setLastModified(newest)
+    }
+
+    /** Puts [bundle] in place as the game's save, unless it already is. The one it replaces is kept beside it. */
+    fun unpack(rom: RommRom, game: File, bundle: File) {
+        if (bundle.length() == 0L) return
+        val info = ask(rom, game)
+        val incoming = contents(bundle)
+        if (incoming == contents(info)) return
+        val fresh = File(root, "save.new")
+        // Unpacked completely first: a broken file must never touch the save that's there
+        Archives.extract(bundle, fresh)
+        try {
+            check(fresh.walkTopDown().any { it.isFile }) { "The save is empty" }
+            info.saves.forEach { (kind, folder) ->
+                val from = File(fresh, kind)
+                if (!from.isDirectory) return@forEach
+                if (folder.isDirectory) {
+                    val backup = File(root, "save-backups/${info.id}/$kind").apply { deleteRecursively() }
+                    folder.copyRecursively(backup, overwrite = true)
+                    folder.deleteRecursively()
+                }
+                from.copyRecursively(folder, overwrite = true)
+            }
+        } finally {
+            fresh.deleteRecursively()
+        }
+    }
+
+    // ---- playing
+
+    /** Runs the game and waits until you quit. */
+    fun run(rom: RommRom, game: File, whilePlaying: (Process) -> Unit = {}) {
+        val loaded = File(Dirs.temp, "switch-loaded.txt").apply { delete() }
+        val picture = presets().first { it.id == preset(rom.id) }
+        val env =
+            mapOf(
+                "ROMM_LOADED" to loaded.path, "ROMM_DOCKED" to if (picture.docked) "1" else "0", "ROMM_SCALE" to picture.scale.toString(),
+                "ROMM_ANISO" to picture.aniso.toString(), "ROMM_FILTER" to picture.filter.toString(),
+            )
+        val started = System.currentTimeMillis()
+        val process = start(listOf("-f", game.path), env)
+        whilePlaying(process)
+        val code = process.waitFor()
+        val seconds = (System.currentTimeMillis() - started) / 1000
+        Timber.i("The Switch add-on closed with $code after ${seconds}s")
+        if (!loaded.exists()) throw RommException("The game didn't start" + (lastProblem()?.let { " ($it)" } ?: " (code $code)"))
+        if (code != 0) throw RommException("The game stopped unexpectedly after ${if (seconds < 90) "$seconds seconds" else "${seconds / 60} minutes"}. A lower Graphics setting can help")
+    }
+
+    private fun lastProblem(): String? =
+        runCatching {
+            File(user, "log").listFiles()!!.filter { it.isFile }.maxBy { it.lastModified() }.readLines()
+                .lastOrNull { "<Critical>" in it }?.substringAfter("<Critical>")?.substringAfter(": ")?.trim()?.take(160)
+        }.getOrNull()
+
+    // ---- Low / Medium / High / Max, chosen for each game
+
+    class Preset(val id: String, val docked: Boolean, val scale: Int, val aniso: Int, val filter: Int, val about: String) {
+        val lines = ((if (docked) 1080 else 720) * SCALES.getValue(scale)).toInt()
+        val name = id.replaceFirstChar(Char::uppercase)
+    }
+
+    companion object {
+        /** A fixed time, so the same save always makes the same file. */
+        private const val ZIP_TIME = 1_262_304_000_000L
+
+        /** The add-on's own numbers for how much bigger than the console it draws. */
+        private val SCALES = mapOf(3 to 1f, 4 to 1.25f, 5 to 1.5f, 6 to 2f, 7 to 3f)
+        private const val BILINEAR = 1
+        private const val FSR = 6
+
+        fun preset(romId: Int): String = Settings.text("graphics:$romId", "medium")
+
+        fun setPreset(romId: Int, id: String) = Settings.setText("graphics:$romId", id)
+
+        private fun screenLines() = runCatching { GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.displayMode.height }.getOrDefault(1080)
+
+        fun presets(screen: Int = screenLines()): List<Preset> {
+            val high = listOf(5, 6).firstOrNull { 1080 * SCALES.getValue(it) >= screen * 0.95f } ?: 6
+            return listOf(
+                Preset("low", false, 3, 1, FSR, "for laptops and older graphics cards"),
+                Preset("medium", true, 3, 2, BILINEAR, "like a Switch on a TV"),
+                Preset("high", true, high, 4, BILINEAR, if (1080 * SCALES.getValue(high) >= screen * 0.95f) "sharp on this screen; needs a gaming PC" else "sharper; needs a gaming PC"),
+                Preset("max", true, high + 1, 5, BILINEAR, "strong graphics cards only"),
+            )
+        }
+    }
+}

@@ -151,6 +151,8 @@ class PicturesTest {
         }
         picture("8-game", page = { GamePage(it, roms[4], detail to history) }) { results = mapOf(4 to "Your save was synced to RomM.") }
         picture("9-pick", page = { GamePage(it, roms[4], detail to history, startPicking = true) })
+        val switch = roms.first { it.platformSlug == "switch" }
+        picture("9a-graphics", page = { GamePage(it, switch, detail to history, startGraphics = true) })
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }

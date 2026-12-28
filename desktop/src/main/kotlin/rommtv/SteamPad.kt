@@ -36,12 +36,26 @@ object SteamPad {
         runCatching {
             if (on && library() != null) {
                 files.forEach { File(folder, it).copyTo(File(program, it), overwrite = true) }
+                nameIt(program)
                 true
             } else {
                 files.forEach { File(program, it).delete() }
                 false
             }
         }.onFailure { Timber.w(it, "Couldn't set the Steam Controller up for games") }.getOrDefault(false)
+
+    /** RetroArch's button settings for an Xbox 360 controller, under the Steam Controller's name. */
+    private fun nameIt(program: File) {
+        val settings = File(program, "autoconfig/xinput")
+        val mine = File(settings, "Steam Controller (RomM TV).cfg")
+        if (mine.exists()) return
+        val xbox = File(settings, "Xbox 360 Wired Controller.cfg").takeIf { it.exists() } ?: return
+        mine.writeText(
+            xbox.readText()
+                .replace(Regex("(?m)^input_device = .*$"), "input_device = \"Steam Controller (RomM TV)\"")
+                .replace(Regex("(?m)^input_device_display_name = .*$"), "input_device_display_name = \"Steam Controller\""),
+        )
+    }
 
     /** Steam turns the controller into a keyboard and mouse for every other program while it's open. */
     fun steamIsOpen(): Boolean =

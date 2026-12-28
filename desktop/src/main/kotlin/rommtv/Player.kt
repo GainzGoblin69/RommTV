@@ -9,6 +9,8 @@ import java.io.File
 
 /** One press of Play, start to finish: files, emulator, newest save, the game, and the save back to RomM. Blocking. */
 class Player(private val client: RommClient, val files: GameFiles, val retroArch: RetroArch, val sync: Sync) {
+    val switch = SwitchGames(client)
+
     fun play(
         rom: RommRom,
         console: Console,
@@ -18,11 +20,14 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         /** Set when you picked a particular save: it replaces this PC's, whatever the usual rules say. */
         pick: RommSave? = null,
     ): String {
-        retroArch.ensure(console, onStep)
+        if (console.addon) switch.ensure(rom, onStep) else retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
         val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
 
         onStep("Checking your save", 0, 0)
+        val save = sync.saveFile(rom.id, console, game)
+        // Not caught: without knowing what's on this PC, a newer save could be replaced
+        if (console.addon) switch.pack(rom, game, save)
         var note: String? = null
         if (pick != null) {
             // Not caught: you asked for this save, so don't quietly start with another
@@ -33,25 +38,32 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                 note = before.message
                 before.conflict?.let { conflict ->
                     val useRomm = chooseSave(conflict) ?: return ""
-                    sync.resolve(rom, game, conflict, useRomm)
+                    sync.resolve(rom, console, game, conflict, useRomm)
                 }
             }.onFailure {
                 Timber.w(it, "Sync before playing failed")
                 note = "Couldn't check RomM for a newer save (${it.message})."
             }
 
+        if (console.addon) switch.unpack(rom, game, save)
+
         onStep("Playing", 0, 0)
         val start = System.currentTimeMillis()
         val earlier = sync.pendingPlays(rom.id)
         // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
         sync.setPending(rom.id, earlier)
-        val problem = runCatching { retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) } }.exceptionOrNull()
+        val problem = runCatching {
+            if (console.addon) switch.run(rom, game) { LastSpot.watch(it, rom.id) } else retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
+        }.exceptionOrNull()
         val end = System.currentTimeMillis()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
         onStep("Sending your save to RomM", 0, 0)
         val synced =
-            runCatching { sync.after(rom, console, game, plays) }.fold(
+            runCatching {
+                if (console.addon) switch.pack(rom, game, save)
+                sync.after(rom, console, game, plays)
+            }.fold(
                 onSuccess = { sent ->
                     sync.setPending(rom.id, null)
                     if (sent) "Your save was synced to RomM." else null
@@ -72,6 +84,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: continue
             val game = files.primary(romId) ?: continue
             runCatching {
+                if (console.addon) switch.pack(rom, game, sync.saveFile(romId, console, game))
                 sync.after(rom, console, game, sync.pendingPlays(romId))
                 sync.setPending(romId, null)
             }.onFailure { Timber.w(it, "Still can't sync game $romId") }

@@ -85,7 +85,7 @@ class RoundTripTest {
         assertEquals(0x2B, server.saves.last().bytes[0].toInt(), "A save made offline goes up later")
 
         // Saved on both sides
-        val file = sync.saveFile(rom.id, GameFiles(client).primary(rom.id)!!)
+        val file = sync.saveFile(rom.id, console, GameFiles(client).primary(rom.id)!!)
         file.writeBytes(ByteArray(size).also { it[0] = 0x50 })
         server.addSave(ByteArray(size).also { it[0] = 0x60 })
         val before = server.saves.size
@@ -160,6 +160,97 @@ class RoundTripTest {
         }
     }
 
+    /**
+     * The whole Switch flow with a stand-in for the add-on: a script that answers what the game is, and adds a line
+     * to its save each time it's played.
+     */
+    @Test
+    fun switchSavesFollowYou() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm sw é").toFile()
+        val script =
+            """
+            @echo off
+            set SAVE=user\nand\user\save\0000000000000000\AB12\0100ABCD00010000
+            if not "%ROMM_INFO%"=="" (
+              echo keys=1> "%ROMM_INFO%"
+              echo id=0100ABCD00010000>> "%ROMM_INFO%"
+              echo save=/user/save/0000000000000000/AB12/0100ABCD00010000>> "%ROMM_INFO%"
+              exit 0
+            )
+            if not "%1"=="-f" exit 5
+            if not exist user\keys\prod.keys exit 6
+            if not exist user\nand\system\Contents\registered\one.nca exit 7
+            mkdir "%SAVE%" 2>nul
+            <nul set /p=x>> "%SAVE%\progress.bin"
+            echo 1> "%ROMM_LOADED%"
+            """.trimIndent().replace("\n", "\r\n")
+        val server = FakeRomm("a game".toByteArray(), "switch", "Test Game.nsp")
+        server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", script.toByteArray())
+        server.firmware["prod.keys"] = "made up".toByteArray()
+        server.firmware["Firmware 1.zip"] = zip("inside/one.nca" to "nca".toByteArray())
+        val session = RommSession().apply { signIn(server.url, "secret", "pc-1") }
+        val client = RommClient(session)
+        val rom = Library(client).refresh { _, _ -> }.single()
+        val console = Consoles.find("switch", "switch")!!
+        val player = Player(client, GameFiles(client), RetroArch(), Sync(session, client))
+        player.switch.command = { listOf("cmd", "/c", File(Dirs.base, "switch/app/RommTV-Switch.cmd").path) }
+
+        fun play() = player.play(rom, console, { text, _, _ -> println("  $text") }, { error("No choice expected") }).also { println("-> $it") }
+
+        fun latest(): Map<String, String> {
+            val file = File(Dirs.temp, "check.zip").apply { writeBytes(server.saves.last().bytes) }
+            return java.util.zip.ZipFile(file).use { z -> z.entries().asSequence().associate { it.name to String(z.getInputStream(it).readBytes()) } }
+        }
+        assertTrue("synced" in play())
+        assertEquals(mapOf("account/progress.bin" to "x"), latest())
+        assertEquals("switch" to "autosave", server.saves.last().let { it.emulator to it.slot })
+
+        // From the phone, whose files say the same thing in slightly different bytes
+        server.addSave(zip("account/progress.bin" to "phone".toByteArray()), "switch")
+        play()
+        assertEquals(mapOf("account/progress.bin" to "phonex"), latest(), "Carried on from the phone")
+        val count = server.saves.size
+        val bundle = player.sync.saveFile(rom.id, console, player.files.primary(rom.id)!!)
+        val same = bundle.readBytes()
+        player.switch.pack(rom, player.files.primary(rom.id)!!, bundle)
+        assertTrue(same.contentEquals(bundle.readBytes()), "Nothing changed, so nothing to send")
+        assertEquals(count, server.saves.size)
+
+        // A new version of the add-on replaces the program and leaves the save
+        server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", (script + "\r\nrem newer").toByteArray())
+        play()
+        assertEquals(mapOf("account/progress.bin" to "phonexx"), latest())
+        assertTrue("newer" in File(Dirs.base, "switch/app/RommTV-Switch.cmd").readText())
+
+        server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", script.replace("echo 1>", "exit 9 &&").toByteArray())
+        assertTrue("didn't start" in play())
+        assertEquals(listOf(720, 1080, 1620, 2160), rommtv.SwitchGames.presets(1440).map { it.lines })
+        assertEquals(listOf(720, 1080, 2160, 3240), rommtv.SwitchGames.presets(2160).map { it.lines })
+    }
+
+    private fun zip(vararg files: Pair<String, ByteArray>): ByteArray =
+        java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { z ->
+                z.setLevel(1)
+                for ((name, bytes) in files) {
+                    z.putNextEntry(java.util.zip.ZipEntry(name))
+                    z.write(bytes)
+                    z.closeEntry()
+                }
+            }
+        }.toByteArray()
+
+    private fun sevenZip(name: String, bytes: ByteArray): ByteArray {
+        val dir = Files.createTempDirectory("7z").toFile()
+        File(dir, name).writeBytes(bytes)
+        val out = File(dir, "out.7z")
+        val process = ProcessBuilder("7z", "a", out.path, name).directory(dir).redirectErrorStream(true).start()
+        process.inputStream.readBytes()
+        assertEquals(0, process.waitFor())
+        return out.readBytes()
+    }
+
     @Test
     fun oldDataMoves() {
         val old = Files.createTempDirectory("old").toFile()
@@ -183,7 +274,7 @@ class RoundTripTest {
     @Test
     fun emulatorsExist() {
         assumeTrue(Dirs.isWindows)
-        for (core in Consoles.all.map { it.core }.distinct()) {
+        for (core in Consoles.all.filter { !it.addon }.map { it.core }.distinct()) {
             val url = "https://buildbot.libretro.com/nightly/windows/x86_64/latest/${core}_libretro.dll.zip"
             RommClient.http.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { assertEquals(200, it.code, core) }
         }

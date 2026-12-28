@@ -7,7 +7,9 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /** A stand-in for a RomM 5 server with one game, following the parts of its API the app uses. */
-class FakeRomm(private val game: ByteArray) {
+class FakeRomm(private val game: ByteArray, private val slug: String = "gb", private val gameName: String = "Counter: Test?.gb") {
+    val firmware = linkedMapOf<String, ByteArray>()
+
     class Save(val id: Int, val bytes: ByteArray, val emulator: String, val slot: String)
 
     val saves = mutableListOf<Save>()
@@ -20,8 +22,8 @@ class FakeRomm(private val game: ByteArray) {
 
     fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
 
-    fun addSave(bytes: ByteArray) {
-        saves += Save(saves.size + 1, bytes, "gambatte", "autosave")
+    fun addSave(bytes: ByteArray, emulator: String = "gambatte") {
+        saves += Save(saves.size + 1, bytes, emulator, "autosave")
     }
 
     init {
@@ -76,15 +78,23 @@ class FakeRomm(private val game: ByteArray) {
                 x.json(JSONObject())
             }
             path == "/api/roms" -> {
-                val file = JSONObject().put("id", 70).put("file_name", "Counter: Test?.gb").put("file_size_bytes", game.size).put("is_top_level", true)
+                val file = JSONObject().put("id", 70).put("file_name", gameName).put("file_size_bytes", game.size).put("is_top_level", true)
                 val rom =
-                    JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", "gb").put("platform_fs_slug", "gb")
-                        .put("name", "Counter").put("fs_name", "Counter: Test?.gb").put("fs_size_bytes", game.size).put("files", JSONArray().put(file))
+                    JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", slug).put("platform_fs_slug", slug)
+                        .put("name", "Counter").put("fs_name", gameName).put("fs_size_bytes", game.size).put("files", JSONArray().put(file))
                         .put("rom_user", JSONObject().put("last_played", "2026-12-27T21:00:00Z"))
                 x.json(JSONObject().put("items", JSONArray().put(rom)).put("total", 1))
             }
             path.startsWith("/api/roms/70/files/content/") -> x.answer(200, game)
-            path == "/api/firmware" -> x.json(JSONArray())
+            path == "/api/firmware" ->
+                x.json(
+                    JSONArray(
+                        firmware.entries.mapIndexed { i, (name, bytes) ->
+                            JSONObject().put("id", i + 1).put("file_name", name).put("file_size_bytes", bytes.size).put("md5_hash", md5(bytes))
+                        },
+                    ),
+                )
+            path.startsWith("/api/firmware/") -> x.answer(200, firmware.values.elementAt(path.split('/')[3].toInt() - 1))
             path == "/api/sync/negotiate" -> {
                 val ask = JSONObject(String(body))
                 val device = ask.getString("device_id")

@@ -13,6 +13,8 @@ class Console(
     val keepZipped: Boolean = false,
     /** Fetch the platform's firmware from RomM too. */
     val bios: Boolean = false,
+    /** Runs in its own add-on instead of RetroArch (see SwitchGames), with saves that are folders packed into one file. */
+    val addon: Boolean = false,
 )
 
 object Consoles {
@@ -58,6 +60,7 @@ object Consoles {
                 keepZipped = true,
                 bios = true,
             ),
+            Console("Switch", listOf("switch"), "", listOf("switch"), listOf("nsp", "xci", "nsz", "xcz", "nro"), addon = true),
         )
 
     private val bySlug = all.flatMap { c -> c.slugs.map { it to c } }.toMap()

@@ -28,6 +28,10 @@ object Settings {
             save("fullscreen", value)
         }
 
+    fun text(key: String, default: String): String = json.optString(key).ifBlank { default }
+
+    fun setText(key: String, value: String) = save(key, value)
+
     private fun save(key: String, value: Any) {
         json.put(key, value)
         runCatching { file.writeText(json.toString()) }

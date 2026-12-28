@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import rommtv.Activity
+import rommtv.SwitchGames
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -67,6 +68,7 @@ fun GamePage(
     /** Only for drawing the page without a server. */
     preview: Pair<RommRomDetail, Activity.History>? = null,
     startPicking: Boolean = false,
+    startGraphics: Boolean = false,
 ) {
     val play = remember { FocusRequester() }
     var detail by remember(rom.id) { mutableStateOf(preview?.first) }
@@ -74,7 +76,10 @@ fun GamePage(
     var picking by remember(rom.id) { mutableStateOf(startPicking) }
     var picture by remember(rom.id) { mutableStateOf<Int?>(null) }
     val busy = state.busyWith == rom.id
-    val overlay = picking || picture != null
+    val console = consoleOf(rom)
+    var graphics by remember(rom.id) { mutableStateOf(startGraphics) }
+    var preset by remember(rom.id) { mutableStateOf(SwitchGames.preset(rom.id)) }
+    val overlay = picking || graphics || picture != null
     LaunchedEffect(rom.id, overlay, busy) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
@@ -98,6 +103,7 @@ fun GamePage(
             if (e.key == Key.Escape && overlay) {
                 if (e.type == KeyEventType.KeyDown) {
                     picking = false
+                    graphics = false
                     picture = null
                 }
                 true
@@ -138,6 +144,7 @@ fun GamePage(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
                         Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
+                        if (console?.addon == true) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
                         if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
@@ -151,7 +158,7 @@ fun GamePage(
                     } else {
                         val result = state.results[rom.id].orEmpty()
                         if (result.isNotBlank()) Text(result, color = Look.Lime, fontSize = 16.sp, lineHeight = 22.sp)
-                        Text("To quit a game: Esc, or Start + Select on a controller. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
+                        Text("To quit a game: Esc, or ${if (console?.addon == true) "hold " else ""}Start + Select on a controller. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
                     }
                 }
             }
@@ -199,6 +206,13 @@ fun GamePage(
                 state.play(rom, save)
             }
         }
+        if (graphics) {
+            GraphicsPicker(preset, { graphics = false }) {
+                SwitchGames.setPreset(rom.id, it)
+                preset = it
+                graphics = false
+            }
+        }
         picture?.let { i -> FullPicture(state, shots, i, { picture = it }, { picture = null }) }
     }
 }
@@ -236,6 +250,25 @@ private fun SavePicker(saves: List<RommSave>, onClose: () -> Unit, onPick: (Romm
                 color = Look.Quiet,
                 fontSize = 14.sp,
             )
+        }
+    }
+}
+
+@Composable
+private fun GraphicsPicker(current: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Shade(onClose) {
+        Column(
+            Modifier.width(620.dp).clip(RoundedCornerShape(18.dp)).background(Look.Panel).clickable(remember { MutableInteractionSource() }, null) {}.padding(26.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Graphics", color = Look.Words, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            for (p in SwitchGames.presets()) {
+                val mine = p.id == current
+                SaveRow(p.name + (if (mine) "  ✓" else ""), "${p.lines}p, ${p.about}", if (mine) Modifier.focusRequester(first) else Modifier) { onPick(p.id) }
+            }
+            Text("For this game only. If it runs slowly, pick a lower one.", color = Look.Quiet, fontSize = 14.sp)
         }
     }
 }
