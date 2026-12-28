@@ -784,7 +784,13 @@ class GameDetailActivity : ComponentActivity() {
                                 "Couldn't sync with RomM after playing: ${it.message}"
                             }
                     }
-                status = listOfNotNull(crash?.let { "The game closed because of a problem ($it). Playing again may get further; if not, try lower Graphics or another driver there." }, note).joinToString(" ")
+                status = listOfNotNull(crash?.let {
+                        val advice =
+                            SwitchAddon.crashAdvice(applicationContext)
+                                ?: driverProblem?.let { why -> "The recommended graphics driver couldn't be installed: $why." }
+                                ?: "Playing again may get further; if not, try lower Graphics or another driver there."
+                        "The game closed because of a problem ($it). $advice"
+                    }, note).joinToString(" ")
             }
             refreshOnTv()
             refreshDetail()

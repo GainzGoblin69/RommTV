@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
@@ -37,6 +40,7 @@ object SwitchAddon {
     private const val LAUNCHER_SUFFIX = ".RommLaunchActivity"
     private const val READY_SUFFIX = ".RommReadyActivity"
     private const val APK_PREFIX = "rommtv-switch"
+    private const val LEGACY_PREFIX = "rommtv-legacy"
     private const val PREFS = "switch_addon"
     private const val INSTALL_WAIT_MILLIS = 180_000L
     private val BRIDGE: Uri = Uri.parse("content://$PACKAGE.bridge")
@@ -88,7 +92,60 @@ object SwitchAddon {
         return RommClient(RommSession(context)).firmware(platform)
     }
 
-    private fun List<RommFirmware>.apk() = firstOrNull { it.fileName.startsWith(APK_PREFIX, true) && it.fileName.endsWith(".apk", true) }
+    private fun List<RommFirmware>.named(prefix: String) =
+        firstOrNull { it.fileName.startsWith(prefix, true) && it.fileName.endsWith(".apk", true) }
+
+    /** The version of the add-on that suits this device; the standard one if the server has nothing better. */
+    private fun List<RommFirmware>.apk(context: Context): RommFirmware? {
+        val legacy = if (needsLegacy(context)) named(LEGACY_PREFIX) else null
+        prefs(context).edit().putBoolean("legacy_missing", needsLegacy(context) && legacy == null).apply()
+        return legacy ?: named(APK_PREFIX)
+    }
+
+    /** Snapdragon 888 and older (Adreno 6xx) need the add-on's Legacy version: the standard one can crash on them. */
+    private fun needsLegacy(context: Context): Boolean {
+        val gpu =
+            prefs(context).getString("gpu", null)
+                ?: gpuName().also { if (it.isNotBlank()) prefs(context).edit().putString("gpu", it).apply() }
+        return Regex("""Adreno.*?\b6\d\d\b""").containsMatchIn(gpu)
+    }
+
+    /** Something to mention when a game crashes, or null. */
+    fun crashAdvice(context: Context): String? =
+        if (prefs(context).getBoolean("legacy_missing", false)) {
+            "This device needs the add-on's Legacy version: put RommTV-Legacy-Switch.apk in the Switch platform's firmware in RomM, scan, and choose Play again."
+        } else {
+            null
+        }
+
+    /** The graphics chip's name, for example "Adreno (TM) 650". Asking needs a drawing surface, so make a tiny one. */
+    private fun gpuName(): String =
+        runCatching {
+            val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            val version = IntArray(2)
+            EGL14.eglInitialize(display, version, 0, version, 1)
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val wanted =
+                intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE,
+                )
+            EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, IntArray(1), 0)
+            val context =
+                EGL14.eglCreateContext(
+                    display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0,
+                )
+            val surface =
+                EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+            // Not eglTerminate: the display is shared with the app's own drawing
+            try {
+                EGL14.eglMakeCurrent(display, surface, surface, context)
+                GLES20.glGetString(GLES20.GL_RENDERER).orEmpty()
+            } finally {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                EGL14.eglDestroySurface(display, surface)
+                EGL14.eglDestroyContext(display, context)
+            }
+        }.onFailure { Timber.w(it, "Couldn't read the graphics chip's name") }.getOrDefault("")
 
     private fun RommFirmware.fingerprint() = "${md5.orEmpty()}-$size"
 
@@ -102,7 +159,7 @@ object SwitchAddon {
     ): String? {
         val files = runCatching { firmware(activity, game) }
         val before = installedAt(activity)
-        val apk = files.getOrNull()?.apk()
+        val apk = files.getOrNull()?.apk(activity)
         if (before != null) {
             // Installed and nothing newer (or the server can't be reached): use what's there
             val last = prefs(activity).getString("apk", null)
