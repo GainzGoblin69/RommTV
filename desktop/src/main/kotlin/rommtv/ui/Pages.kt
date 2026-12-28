@@ -1,5 +1,7 @@
 package rommtv.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -172,7 +174,13 @@ private fun PlatformTile(state: AppState, console: Console, count: Int, modifier
             // RomM's own icons, as on its website
             val icons =
                 remember(console) { console.slugs.flatMap { listOf("svg", "ico").map { type -> "${state.session.serverUrl}/assets/platforms/$it.$type" } } }
-            Picture(state.session, icons, Modifier.size(52.dp), ContentScale.Fit)
+            // A soft light behind them, so black controllers show up on the dark tile
+            Picture(
+                state.session,
+                icons,
+                Modifier.size(52.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent), radius = size.width * 0.72f), size.width * 0.72f) },
+                ContentScale.Fit,
+            )
             Column(Modifier.padding(start = 14.dp)) {
                 Text(console.name, color = Look.Words, fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("$count game${if (count == 1) "" else "s"}", color = Look.Lime, fontSize = 13.sp)
