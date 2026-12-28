@@ -37,7 +37,7 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Build the Steam Controller files
-        run: LIBS=-static-libgcc sh pad/build.sh
+        run: LIBS="-static-libgcc -luuid" sh pad/build.sh
 
       - name: Test (plays a real game and follows its save)
         run: gradle test -PbuildNumber=${{ github.run_number }} --stacktrace --no-daemon
