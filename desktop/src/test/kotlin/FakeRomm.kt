@@ -13,6 +13,7 @@ class FakeRomm(private val game: ByteArray) {
     val saves = mutableListOf<Save>()
     val plays = mutableListOf<JSONObject>()
     var down = false
+    var favorites: MutableList<Int>? = null
     private val synced = mutableMapOf<String, String>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val url get() = "http://127.0.0.1:${server.address.port}"
@@ -55,11 +56,31 @@ class FakeRomm(private val game: ByteArray) {
         if (path == "/api/auth/device/token") return x.json(JSONObject().put("access_token", "secret").put("device_id", "pc-1"))
         if (x.requestHeaders.getFirst("Authorization") != "Bearer secret") return x.answer(401, "{}".toByteArray())
         when {
+            path == "/api/users/me" -> x.json(JSONObject().put("username", "me"))
+            path == "/api/devices" -> x.json(JSONArray().put(JSONObject().put("id", "pc-1").put("name", "Desk")))
+            path == "/api/play-sessions" ->
+                x.json(JSONArray().put(JSONObject().put("start_time", "2026-12-27T20:00:00").put("duration_ms", 600_000).put("device_id", "pc-1")))
+            path == "/api/collections" && x.requestMethod == "POST" -> {
+                check(query["is_favorite"] == "true")
+                favorites = mutableListOf()
+                x.json(JSONObject().put("id", 5))
+            }
+            path == "/api/collections" -> {
+                val all = JSONArray().put(JSONObject().put("id", 4).put("is_favorite", true).put("owner_username", "friend").put("rom_ids", JSONArray(listOf(1, 2))))
+                favorites?.let { all.put(JSONObject().put("id", 5).put("is_favorite", true).put("owner_username", "me").put("rom_ids", JSONArray(it))) }
+                x.json(all)
+            }
+            path == "/api/collections/5/roms" -> {
+                val id = JSONObject(String(body)).getJSONArray("rom_ids").getInt(0)
+                if (x.requestMethod == "DELETE") favorites!!.remove(id) else favorites!!.add(id)
+                x.json(JSONObject())
+            }
             path == "/api/roms" -> {
                 val file = JSONObject().put("id", 70).put("file_name", "Counter: Test?.gb").put("file_size_bytes", game.size).put("is_top_level", true)
                 val rom =
                     JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", "gb").put("platform_fs_slug", "gb")
                         .put("name", "Counter").put("fs_name", "Counter: Test?.gb").put("fs_size_bytes", game.size).put("files", JSONArray().put(file))
+                        .put("rom_user", JSONObject().put("last_played", "2026-12-27T21:00:00Z"))
                 x.json(JSONObject().put("items", JSONArray().put(rom)).put("total", 1))
             }
             path.startsWith("/api/roms/70/files/content/") -> x.answer(200, game)

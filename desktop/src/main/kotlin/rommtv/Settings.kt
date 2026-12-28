@@ -1,0 +1,35 @@
+package rommtv
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
+import java.io.File
+
+/** Choices kept in settings.json. */
+object Settings {
+    private val file get() = File(Dirs.base, "settings.json")
+    private val json by lazy { runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) }
+
+    private var sounds by mutableStateOf(json.optBoolean("sounds", true))
+    private var full by mutableStateOf(json.optBoolean("fullscreen", false))
+
+    var menuSounds: Boolean
+        get() = sounds
+        set(value) {
+            sounds = value
+            save("sounds", value)
+        }
+
+    var fullScreen: Boolean
+        get() = full
+        set(value) {
+            full = value
+            save("fullscreen", value)
+        }
+
+    private fun save(key: String, value: Any) {
+        json.put(key, value)
+        runCatching { file.writeText(json.toString()) }
+    }
+}

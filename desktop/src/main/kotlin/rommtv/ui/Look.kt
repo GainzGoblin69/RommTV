@@ -1,25 +1,33 @@
 package rommtv.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import rommtv.Sounds
 
 /** RomM TV's colors, as on Android. */
 object Look {
@@ -43,26 +51,55 @@ fun Pill(
     textColor: Color = Look.Words,
     enabled: Boolean = true,
     onClick: () -> Unit,
+) = Selectable(modifier, color, enabled = enabled, onClick = onClick) {
+    Text(
+        text,
+        Modifier.padding(horizontal = 20.dp, vertical = 11.dp).align(Alignment.Center),
+        color = if (enabled) textColor else Look.Quiet,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Anything you can select: a tile, a card, a button. */
+@Composable
+fun Selectable(
+    modifier: Modifier = Modifier,
+    color: Color = Look.Panel,
+    line: Color = Color.Transparent,
+    enabled: Boolean = true,
+    onFocus: () -> Unit = {},
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
+    val hovered by source.collectIsHoveredAsState()
+    LaunchedEffect(focused) {
+        if (focused) {
+            Sounds.moved()
+            onFocus()
+        }
+    }
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
             .clip(shape)
             .background(color)
-            .border(3.dp, if (focused) Look.Lime else Color.Transparent, shape)
             .clickable(source, null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            color = if (enabled) textColor else Look.Quiet,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+            .drawWithContent {
+                // Over the picture, so a cover never hides the outline
+                drawContent()
+                val edge = if (focused) Look.Lime else if (hovered) Look.Quiet else line
+                val width = (if (focused) 3.dp else 1.5.dp).toPx()
+                drawRoundRect(edge, Offset(width / 2, width / 2), Size(size.width - width, size.height - width), CornerRadius(12.dp.toPx() - width / 2), Stroke(width))
+            },
+        content = content,
+    )
 }
+
+@Composable
+fun Heading(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, color = Look.Quiet, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)

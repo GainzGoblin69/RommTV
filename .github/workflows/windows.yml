@@ -49,6 +49,36 @@ jobs:
           timeout 90 "$exe" --picture "$(cygpath -w "$PWD/build/pictures/0-real-window.png")"
           test -s build/pictures/0-real-window.png
 
+      # Installs the version people have now, gives it some data, then updates it the way the app does
+      - name: Check that updating keeps your data
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $data = "$env:LOCALAPPDATA\RomM TV"; $new = "$env:LOCALAPPDATA\RomM TV Data"
+          gh release download windows --pattern RommTV-Windows.msi --dir old
+          Start-Process msiexec -ArgumentList "/i `"$PWD\old\RommTV-Windows.msi`" /qn" -Wait
+          Get-ChildItem $data | Select-Object Name | Out-String | Write-Host
+          $installed = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "RomM TV.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Host "Installed at $($installed.FullName)"
+          New-Item -ItemType Directory -Force "$data\saves\7", "$new" | Out-Null
+          Set-Content "$data\saves\7\old.srm" "beside the program"
+          Set-Content "$new\keep.txt" "in the data folder"
+          $msi = (Get-ChildItem build/compose/binaries/main/msi/*.msi)[0].FullName
+          $app = (Get-ChildItem build/compose/binaries/main/app -Recurse -Filter "RomM TV.exe")[0].FullName
+          $before = (Get-Item $installed.FullName).LastWriteTime
+          Start-Process $app -ArgumentList "--install-update `"$msi`"" -Wait
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 3; if (Get-Process "RomM TV" -ErrorAction SilentlyContinue) { break } }
+          Start-Sleep 5
+          $running = Get-Process "RomM TV" -ErrorAction SilentlyContinue
+          Write-Host "Opened again: $([bool]$running)"; $running | Stop-Process -Force
+          $entries = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq "RomM TV")
+          Write-Host "Installed versions: $($entries.DisplayVersion -join ', ')"
+          Write-Host "Old save beside the program kept: $(Test-Path "$data\saves\7\old.srm")  moved: $(Test-Path "$new\saves\7\old.srm")"
+          if (-not (Test-Path "$new\keep.txt")) { throw "Updating deleted the data folder" }
+          if ($entries.Count -ne 1) { throw "There should be one installed version" }
+          if (-not $running) { throw "The app didn't open again" }
+
       - name: Collect
         run: |
           mkdir -p out

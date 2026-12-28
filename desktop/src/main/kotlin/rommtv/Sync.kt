@@ -4,6 +4,7 @@ import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommLocalSave
 import com.swordfish.lemuroid.lib.romm.RommPlaySession
 import com.swordfish.lemuroid.lib.romm.RommRom
+import com.swordfish.lemuroid.lib.romm.RommSave
 import com.swordfish.lemuroid.lib.romm.RommSession
 import com.swordfish.lemuroid.lib.romm.RommSyncOp
 import org.json.JSONArray
@@ -67,6 +68,22 @@ class Sync(private val session: RommSession, private val client: RommClient) {
             client.uploadSyncedSave(conflict.local, saveFile(rom.id, game), device(), overwrite = true)
         }
         close(conflict.sessionId, 1)
+    }
+
+    /** Puts [save] in place as this PC's save. The one it replaces goes to RomM first if RomM doesn't have it yet. */
+    fun use(rom: RommRom, console: Console, game: File, save: RommSave) {
+        val file = saveFile(rom.id, game)
+        runCatching { after(rom, console, game, emptyList()) }.onFailure { Timber.w(it, "Couldn't send the current save first") }
+        file.parentFile.mkdirs()
+        val incoming = File(file.path + ".incoming")
+        client.downloadSave(save.id, incoming)
+        if (incoming.length() == 0L) {
+            incoming.delete()
+            error("That save came back empty")
+        }
+        if (file.exists()) file.copyTo(File(file.path + ".bak"), overwrite = true)
+        incoming.copyTo(file, overwrite = true)
+        incoming.delete()
     }
 
     private fun close(sessionId: Int, completed: Int) {

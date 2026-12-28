@@ -2,6 +2,7 @@ import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommSession
 import com.swordfish.lemuroid.lib.romm.RommTokenPoll
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.GameFiles
@@ -91,6 +92,43 @@ class RoundTripTest {
         assertEquals(0x61, server.saves.last().bytes[0].toInt(), "Chose the other device's save")
         assertEquals(0x50, File(file.path + ".bak").readBytes()[0].toInt(), "This PC's stays as a backup")
         assertTrue(server.plays.isNotEmpty(), "Play time is reported")
+
+        // Pick a save: an older one is played, and what was on this PC is in RomM first
+        file.writeBytes(ByteArray(size).also { it[0] = 0x70 })
+        val old = client.run { com.swordfish.lemuroid.lib.romm.RommSave(2, "phone.srm", size.toLong(), "gambatte", "autosave", "") }
+        player.play(rom, console, { _, _, _ -> }, { null }, pick = old)
+        assertEquals(0x2A, server.saves.last().bytes[0].toInt(), "Carried on from the picked save")
+        assertTrue(server.saves.any { it.bytes[0].toInt() == 0x70 }, "The replaced save went to RomM")
+
+        val activity = Activity(session)
+        assertTrue(activity.load().favorites.isEmpty(), "Someone else's favorites aren't yours")
+        activity.setFavorite(7, true)
+        val lists = activity.load()
+        assertEquals(listOf(7), lists.favorites)
+        assertEquals(listOf(7), lists.added)
+        assertEquals(lists.recent.single().at, activity.saved().recent.single().at)
+        activity.setFavorite(7, false)
+        assertTrue(activity.load().favorites.isEmpty())
+        assertEquals("Desk" to 600_000L, activity.history(7).let { it.sessions.single().device to it.totalMillis })
+    }
+
+    @Test
+    fun oldDataMoves() {
+        val old = Files.createTempDirectory("old").toFile()
+        File(old, "saves/7").mkdirs()
+        File(old, "saves/7/a.srm").writeText("save")
+        File(old, "session.json").writeText("{}")
+        File(old, "RomM TV.exe").writeText("program")
+        Dirs.base = Files.createTempDirectory("new").toFile()
+        Dirs.saves // makes the empty folder, as starting the app does
+        Dirs.moveOldData(old)
+        assertEquals("save", File(Dirs.base, "saves/7/a.srm").readText())
+        assertTrue(File(Dirs.base, "session.json").exists())
+        assertTrue(File(old, "RomM TV.exe").exists())
+        File(old, "saves/7").mkdirs()
+        File(old, "saves/7/a.srm").writeText("older")
+        Dirs.moveOldData(old)
+        assertEquals("save", File(Dirs.base, "saves/7/a.srm").readText(), "Never replaces what's already moved")
     }
 
     /** Every console's emulator is really on the download site under the name the app uses. */

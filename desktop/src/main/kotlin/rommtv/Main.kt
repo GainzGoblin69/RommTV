@@ -21,19 +21,36 @@ import javax.imageio.ImageIO
 
 fun main(args: Array<String>) {
     Timber.i("RomM TV for Windows ${Version.build} started")
+    Dirs.moveOldData()
+    // For the build's own test of updating: does what the Update button does, with an installer it already has
+    args.indexOf("--install-update").takeIf { it >= 0 }?.let {
+        Updater.install(File(args[it + 1]))
+        return
+    }
     Gamepad.start()
+    Sounds.load()
     // The build checks the packaged app really opens: it takes a picture of itself and closes
     val picture = args.indexOf("--picture").takeIf { it >= 0 }?.let { File(args[it + 1]) }
     application {
         val scope = rememberCoroutineScope()
-        val state = remember { AppState(scope).also { if (it.signedIn) it.load() } }
+        val state =
+            remember {
+                AppState(scope, quit = ::exitApplication).also {
+                    if (it.signedIn) it.load()
+                    if (picture == null) it.watchForUpdates()
+                }
+            }
         val icon = remember { BitmapPainter(ImageIO.read(Version::class.java.getResource("/icon.png")).toComposeImageBitmap()) }
+        val windowState = rememberWindowState(WindowPlacement.Floating, width = 1360.dp, height = 850.dp)
         Window(
             onCloseRequest = ::exitApplication,
             title = "RomM TV",
             icon = icon,
-            state = rememberWindowState(WindowPlacement.Floating, width = 1280.dp, height = 800.dp),
+            state = windowState,
         ) {
+            LaunchedEffect(Settings.fullScreen) {
+                windowState.placement = if (Settings.fullScreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+            }
             App(state)
             if (picture != null) {
                 LaunchedEffect(Unit) {

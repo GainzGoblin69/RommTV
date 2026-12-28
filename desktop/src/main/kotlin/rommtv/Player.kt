@@ -3,6 +3,7 @@ package rommtv
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommPlaySession
 import com.swordfish.lemuroid.lib.romm.RommRom
+import com.swordfish.lemuroid.lib.romm.RommSave
 import timber.log.Timber
 import java.io.File
 
@@ -14,6 +15,8 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         onStep: (text: String, done: Long, total: Long) -> Unit,
         /** Both sides changed: true to use RomM's save, false for this PC's, null to not play. */
         chooseSave: (Sync.Conflict) -> Boolean?,
+        /** Set when you picked a particular save: it replaces this PC's, whatever the usual rules say. */
+        pick: RommSave? = null,
     ): String {
         retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
@@ -21,7 +24,11 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
 
         onStep("Checking your save", 0, 0)
         var note: String? = null
-        runCatching { sync.before(rom, console, game) }
+        if (pick != null) {
+            // Not caught: you asked for this save, so don't quietly start with another
+            sync.use(rom, console, game, pick)
+            note = "Playing with the save you picked."
+        } else runCatching { sync.before(rom, console, game) }
             .onSuccess { before ->
                 note = before.message
                 before.conflict?.let { conflict ->
@@ -38,7 +45,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         val earlier = sync.pendingPlays(rom.id)
         // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
         sync.setPending(rom.id, earlier)
-        val problem = runCatching { retroArch.run(console, game, sync.saveDir(rom.id)) }.exceptionOrNull()
+        val problem = runCatching { retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) } }.exceptionOrNull()
         val end = System.currentTimeMillis()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 

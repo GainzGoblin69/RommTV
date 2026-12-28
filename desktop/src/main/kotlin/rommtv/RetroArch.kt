@@ -89,8 +89,17 @@ class RetroArch {
         if (!part.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
     }
 
+    /** RetroArch on its own, for its settings (controllers, shaders and so on). Null if it isn't set up yet. */
+    fun openMenu(): Process? {
+        if (!exe.exists()) return null
+        val config = File(root, "retroarch.cfg")
+        if (!config.exists()) config.writeText(DEFAULTS)
+        return ProcessBuilder(exe.path, "--menu", "--config", config.path).directory(exe.parentFile)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+    }
+
     /** Runs the game and waits until you quit. [saveDir] is this game's own save folder. */
-    fun run(console: Console, game: File, saveDir: File) {
+    fun run(console: Console, game: File, saveDir: File, whilePlaying: (Process) -> Unit = {}) {
         saveDir.mkdirs()
         val config = File(root, "retroarch.cfg")
         if (!config.exists()) config.writeText(DEFAULTS)
@@ -122,6 +131,7 @@ class RetroArch {
         val process =
             ProcessBuilder(command).directory(exe.parentFile)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        whilePlaying(process)
         if (testSeconds > 0 && !process.waitFor(testSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
             process.destroyForcibly()
             throw RommException("RetroArch didn't close. Its log:\n" + runCatching { log.readText().takeLast(6000) }.getOrDefault("none"))

@@ -1,0 +1,283 @@
+package rommtv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.swordfish.lemuroid.lib.romm.RommRom
+import com.swordfish.lemuroid.lib.romm.RommRomDetail
+import com.swordfish.lemuroid.lib.romm.RommSave
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import rommtv.Activity
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GamePage(
+    state: AppState,
+    rom: RommRom,
+    /** Only for drawing the page without a server. */
+    preview: Pair<RommRomDetail, Activity.History>? = null,
+    startPicking: Boolean = false,
+) {
+    val play = remember { FocusRequester() }
+    var detail by remember(rom.id) { mutableStateOf(preview?.first) }
+    var history by remember(rom.id) { mutableStateOf(preview?.second) }
+    var picking by remember(rom.id) { mutableStateOf(startPicking) }
+    var picture by remember(rom.id) { mutableStateOf<Int?>(null) }
+    val busy = state.busyWith == rom.id
+    val overlay = picking || picture != null
+    LaunchedEffect(rom.id, overlay, busy) { if (!overlay) runCatching { play.requestFocus() } }
+    LaunchedEffect(rom.id, busy) {
+        if (busy || preview != null) return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { state.client.romDetail(rom.id) } }.onSuccess { detail = it }
+        withContext(Dispatchers.IO) { runCatching { state.activity.history(rom.id) } }.onSuccess { history = it }
+    }
+    val info = detail
+    val shots = remember(info) { info?.screenshots.orEmpty().map { state.client.imageCandidates(it) } }
+    var shot by remember(rom.id) { mutableStateOf(0) }
+    LaunchedEffect(shots) {
+        while (shots.size > 1) {
+            delay(10_000)
+            shot = (shot + 1) % shots.size
+        }
+    }
+    val installed = rom.id in state.installed
+
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            // Back closes the picture or the list of saves first
+            if (e.key == Key.Escape && overlay) {
+                if (e.type == KeyEventType.KeyDown) {
+                    picking = false
+                    picture = null
+                }
+                true
+            } else {
+                false
+            }
+        },
+    ) {
+        SoftPicture(state.session, shots.getOrNull(shot) ?: listOfNotNull(state.client.coverUrl(rom)))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(22.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(34.dp)) {
+                Box(Modifier.width(250.dp).aspectRatio(0.75f).clip(RoundedCornerShape(12.dp)).background(Look.Panel)) {
+                    Cover(state.session, state.client.coverUrl(rom), Modifier.fillMaxSize())
+                }
+                Column(Modifier.weight(1f), Arrangement.spacedBy(9.dp)) {
+                    Text(consoleOf(rom)?.name.orEmpty().uppercase(), color = Look.Lime, fontSize = 14.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(info?.title ?: rom.title, color = Look.Words, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+                    if (info != null) {
+                        val about =
+                            listOfNotNull(
+                                info.releaseDate?.let { year(it) },
+                                info.genres.take(3).joinToString(", ").ifBlank { null },
+                                info.companies.firstOrNull(),
+                                info.playerCount?.takeIf { it.isNotBlank() }?.let { "Players: $it" },
+                                info.regions.joinToString(", ").ifBlank { null },
+                            ).joinToString("   ·   ")
+                        if (about.isNotBlank()) Text(about, color = Look.Quiet, fontSize = 15.sp)
+                        Text(
+                            info.summary?.replace(Regex("<[^>]*>"), "")?.trim() ?: "RomM has no description for this game.",
+                            color = Color(0xFFC9D2DD),
+                            fontSize = 16.sp,
+                            lineHeight = 23.sp,
+                            maxLines = 7,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
+                        Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
+                        val favorite = rom.id in state.lists.favorites
+                        Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
+                        if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
+                        Pill("Back") { state.close() }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    if (busy) {
+                        val progress = state.progress
+                        Text(state.step + (progress?.let { "  ${(it * 100).toInt()}%" } ?: "…"), color = Look.Words, fontSize = 17.sp)
+                        if (progress != null) LinearProgressIndicator({ progress }, Modifier.width(420.dp), color = Look.Lime, trackColor = Look.Line)
+                    } else {
+                        val result = state.results[rom.id].orEmpty()
+                        if (result.isNotBlank()) Text(result, color = Look.Lime, fontSize = 16.sp, lineHeight = 22.sp)
+                        Text("To quit a game: Esc, or Start + Select on a controller. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
+                    }
+                }
+            }
+            if (info != null) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(14.dp)) {
+                    val card = Modifier.weight(1f).fillMaxHeight()
+                    Card("TIME TO BEAT", timeToBeat(info), "From HowLongToBeat", card)
+                    val played = history
+                    Card(
+                        "YOU'VE PLAYED",
+                        if (played == null || played.sessions.isEmpty()) "Not yet" else length(played.totalMillis),
+                        played?.sessions?.firstOrNull()?.let { "Last played ${ago(it.at)}" } ?: "Counts every device",
+                        card,
+                    )
+                    Card("SAVES IN ROMM", if (info.saves.isEmpty()) "None yet" else "${info.saves.size} save" + (if (info.saves.size == 1) "" else "s"), info.saves.firstOrNull()?.let { "Newest ${when_(it.updatedAt)}" } ?: "They upload after you play", card)
+                    Card("ON THIS PC", if (installed) "Downloaded" else "Downloads when you play", size(info.sizeBytes), card)
+                }
+            }
+            if (shots.isNotEmpty()) {
+                Heading("SCREENSHOTS")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(shots) { i, urls ->
+                        Selectable(Modifier.width(320.dp).height(180.dp), line = Look.Line, onClick = { picture = i }) { Picture(state.session, urls, Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+            val sessions = history?.sessions.orEmpty()
+            if (sessions.isNotEmpty()) {
+                Heading("PLAY HISTORY")
+                Column(Modifier.clip(RoundedCornerShape(12.dp)).background(Look.Panel).padding(horizontal = 20.dp, vertical = 10.dp)) {
+                    for (s in sessions.take(8)) {
+                        Row(Modifier.width(620.dp).padding(vertical = 7.dp)) {
+                            Text(date(s.at), Modifier.weight(1f), color = Look.Words, fontSize = 15.sp)
+                            Text(length(s.millis), Modifier.weight(0.6f), color = Look.Lime, fontSize = 15.sp)
+                            Text(s.device.orEmpty(), Modifier.weight(1.2f), color = Look.Quiet, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+        if (picking) {
+            SavePicker(info?.saves.orEmpty(), { picking = false }) { save ->
+                picking = false
+                state.play(rom, save)
+            }
+        }
+        picture?.let { i -> FullPicture(state, shots, i, { picture = it }, { picture = null }) }
+    }
+}
+
+@Composable
+private fun Card(label: String, value: String, note: String, modifier: Modifier) =
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Look.Panel).padding(18.dp), Arrangement.spacedBy(5.dp)) {
+        Text(label, color = Look.Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+        Text(value, color = Look.Words, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
+        Text(note, color = Look.Quiet, fontSize = 13.sp)
+    }
+
+@Composable
+private fun Shade(onClose: () -> Unit, content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxSize().background(Color(0xD9000000)).clickable(remember { MutableInteractionSource() }, null, onClick = onClose), Alignment.Center) { content() }
+
+@Composable
+private fun SavePicker(saves: List<RommSave>, onClose: () -> Unit, onPick: (RommSave?) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Shade(onClose) {
+        Column(
+            Modifier.width(680.dp).clip(RoundedCornerShape(18.dp)).background(Look.Panel).clickable(remember { MutableInteractionSource() }, null) {}.padding(26.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Pick a save", color = Look.Words, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                SaveRow("Continue", "Syncs with RomM, then picks up from your newest save", Modifier.focusRequester(first)) { onPick(null) }
+                for (save in saves) {
+                    SaveRow(save.fileName, listOfNotNull(when_(save.updatedAt), save.emulator, save.slot?.let { "Slot: $it" }, size(save.size)).joinToString("   ·   ")) { onPick(save) }
+                }
+            }
+            Text(
+                if (saves.isEmpty()) "Nothing in RomM for this game yet. Your saves upload after you play." else "The save on this PC goes to RomM before another replaces it, so nothing is lost.",
+                color = Look.Quiet,
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveRow(title: String, about: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Selectable(modifier.fillMaxWidth(), Look.Raised, onClick = onClick) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Text(title, color = Look.Words, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(about, color = Look.Quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+@Composable
+private fun FullPicture(state: AppState, shots: List<List<String>>, index: Int, onShow: (Int) -> Unit, onClose: () -> Unit) {
+    val next = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { next.requestFocus() } }
+    Shade(onClose) {
+        Column(Modifier.padding(40.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+            Picture(state.session, shots[index], Modifier.weight(1f).fillMaxWidth(), ContentScale.Fit)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("Previous") { onShow((index + shots.size - 1) % shots.size) }
+                Pill("Next", Modifier.focusRequester(next)) { onShow((index + 1) % shots.size) }
+                Pill("Close") { onClose() }
+            }
+        }
+    }
+}
+
+private fun date(at: Long) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
+
+private fun when_(text: String) = Activity.time(text)?.let { ago(it) } ?: text
+
+/** RomM gives milliseconds; older entries can be in seconds. */
+private fun year(time: Long) =
+    Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = if (time in -99_999_999_999..99_999_999_999) time * 1000 else time }.get(Calendar.YEAR).toString()
+
+private fun timeToBeat(info: RommRomDetail): String {
+    fun hours(seconds: Int): String {
+        val h = Math.round(seconds / 3600.0 * 2) / 2.0
+        return if (h == Math.floor(h)) "${h.toInt()} h" else "$h h"
+    }
+    return listOfNotNull(info.hltbMain?.let { "Story ${hours(it)}" }, info.hltbExtra?.let { "Extras ${hours(it)}" }, info.hltbComplete?.let { "100% ${hours(it)}" })
+        .joinToString("  ·  ").ifBlank { "Not known" }
+}
