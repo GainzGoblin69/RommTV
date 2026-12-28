@@ -6,15 +6,18 @@ import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.GameFiles
+import rommtv.Gamepad
 import rommtv.Library
 import rommtv.Player
 import rommtv.RetroArch
+import rommtv.SteamPad
 import rommtv.Sync
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Plays a real (tiny) Game Boy game in the real RetroArch, and follows its save to the server and back. */
@@ -110,6 +113,51 @@ class RoundTripTest {
         activity.setFavorite(7, false)
         assertTrue(activity.load().favorites.isEmpty())
         assertEquals("Desk" to 600_000L, activity.history(7).let { it.sessions.single().device to it.totalMillis })
+    }
+
+    /** A Game Boy program that writes 0x77 to its save once any of A, B, Select or Start is pressed. */
+    private fun buttonGame(): ByteArray {
+        val rom = counterGame()
+        listOf(
+            0x3E, 0x0A, 0xEA, 0x00, 0x00, // save memory on
+            0x3E, 0x10, 0xE0, 0x00, 0xF0, 0x00, 0xF0, 0x00, 0xF0, 0x00, 0xE6, 0x0F, 0xFE, 0x0F, 0x28, 0xF0, // wait for a button
+            0x3E, 0x77, 0xEA, 0x00, 0xA0, 0x18, 0xE9,
+        ).forEachIndexed { i, b -> rom[0x150 + i] = b.toByte() }
+        return rom
+    }
+
+    /** A made-up controller, read the way the Steam Controller is, presses a button in a real game and quits it. */
+    @Test
+    fun steamControllerPlaysGames() {
+        assumeTrue(Dirs.isWindows)
+        assertTrue(SteamPad.library() != null, "The app was built without its Steam Controller files")
+        Dirs.base = Files.createTempDirectory("romm pad é").toFile()
+        assertEquals(0, SteamPad.load(SteamPad.library()!!).RommSteamPad(), "No Steam Controller here")
+        val console = Consoles.find("gb", "gb")!!
+        val game = File(Dirs.temp, "buttons.gb").apply { writeBytes(buttonGame()) }
+
+        fun play(steam: Boolean): Int {
+            Gamepad.steam = steam
+            val saves = File(Dirs.base, "saves/steam-$steam")
+            RetroArch().apply {
+                testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
+                testArgs = if (steam) emptyList() else listOf("--max-frames=600")
+                testSeconds = 90
+                testEnv = if (steam) mapOf("ROMM_PAD_TEST" to "1") else emptyMap()
+                ensure(console) { _, _, _ -> }
+                run(console, game, saves)
+            }
+            File(Dirs.retroArch, "last-run.txt").useLines { lines -> lines.filter { "XInput" in it || "Autoconf" in it || "DInput" in it }.take(12).forEach { println("  $it") } }
+            return saves.walkTopDown().first { it.extension == "srm" }.readBytes()[0].toInt()
+        }
+        try {
+            assertEquals(0x77, play(steam = true), "The button reached the game, and Start + Select quit it")
+            assertTrue(File(Dirs.retroArch, "app/xinput1_4.dll").exists())
+            assertNotEquals(0x77, play(steam = false), "Nothing pressed without it")
+            assertFalse(File(Dirs.retroArch, "app/xinput1_4.dll").exists(), "Its files are gone again")
+        } finally {
+            Gamepad.steam = false
+        }
     }
 
     @Test

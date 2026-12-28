@@ -1,7 +1,5 @@
 package rommtv.ui
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +50,7 @@ import kotlinx.coroutines.withContext
 import rommtv.Console
 import rommtv.Consoles
 import rommtv.Dirs
+import rommtv.Gamepad
 import rommtv.LastSpot
 import rommtv.Settings
 import rommtv.Version
@@ -174,13 +173,7 @@ private fun PlatformTile(state: AppState, console: Console, count: Int, modifier
             // RomM's own icons, as on its website
             val icons =
                 remember(console) { console.slugs.flatMap { listOf("svg", "ico").map { type -> "${state.session.serverUrl}/assets/platforms/$it.$type" } } }
-            // A soft light behind them, so black controllers show up on the dark tile
-            Picture(
-                state.session,
-                icons,
-                Modifier.size(52.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent), radius = size.width * 0.72f), size.width * 0.72f) },
-                ContentScale.Fit,
-            )
+            Picture(state.session, icons, Modifier.size(52.dp), ContentScale.Fit)
             Column(Modifier.padding(start = 14.dp)) {
                 Text(console.name, color = Look.Words, fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("$count game${if (count == 1) "" else "s"}", color = Look.Lime, fontSize = 13.sp)
@@ -316,6 +309,15 @@ fun SettingsPage(state: AppState) {
             Setting("Sync library", state.note.ifBlank { "${state.roms.size} games" }, "Looks for new games on your RomM server.") { state.scope.launch { state.refresh() } },
             Setting("Full screen", if (Settings.fullScreen) "On" else "Off", "Also the F11 key.") { Settings.fullScreen = !Settings.fullScreen },
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },
+            Setting(
+                "Controller",
+                if (Gamepad.steam) "Steam Controller" else if (Gamepad.connected) "Connected" else "None found",
+                when {
+                    Gamepad.steam && Gamepad.steamOpen -> "Quit Steam while you play: it makes this controller type and move the mouse."
+                    Gamepad.steam -> "Works here and in games. Steam doesn't need to be open."
+                    else -> "Xbox-style controllers and the Steam Controller work in the menus."
+                },
+            ) { },
             Setting("Emulator settings", "Opens RetroArch", "Controllers, shaders and everything else. Your changes are kept.") {
                 val opened = runCatching { state.retroArch.openMenu() }.getOrNull()
                 if (opened == null) state.note = "Play a game first: that sets RetroArch up."

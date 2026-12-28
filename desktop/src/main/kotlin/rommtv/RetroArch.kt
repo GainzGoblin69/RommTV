@@ -18,6 +18,17 @@ class RetroArch {
     var testConfig = ""
     var testArgs = emptyList<String>()
     var testSeconds = 0L
+    var testEnv = emptyMap<String, String>()
+
+    /** Starts RetroArch, with the Steam Controller's files beside it if that's the controller in use. */
+    private fun start(command: List<String>): Process {
+        val builder =
+            ProcessBuilder(command).directory(exe.parentFile)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+        if (SteamPad.prepare(exe.parentFile, Gamepad.steam)) builder.environment()["ROMM_PAD"] = "1"
+        builder.environment() += testEnv
+        return builder.start()
+    }
 
     fun isReady(console: Console) = exe.exists() && core(console).exists()
 
@@ -94,8 +105,7 @@ class RetroArch {
         if (!exe.exists()) return null
         val config = File(root, "retroarch.cfg")
         if (!config.exists()) config.writeText(DEFAULTS)
-        return ProcessBuilder(exe.path, "--menu", "--config", config.path).directory(exe.parentFile)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        return start(listOf(exe.path, "--menu", "--config", config.path))
     }
 
     /** Runs the game and waits until you quit. [saveDir] is this game's own save folder. */
@@ -128,9 +138,7 @@ class RetroArch {
                 "--verbose", "--log-file", log.path, "-L", core(console).path,
             ) + testArgs + game.path
         val started = System.currentTimeMillis()
-        val process =
-            ProcessBuilder(command).directory(exe.parentFile)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val process = start(command)
         whilePlaying(process)
         if (testSeconds > 0 && !process.waitFor(testSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
             process.destroyForcibly()

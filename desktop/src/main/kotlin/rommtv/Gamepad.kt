@@ -23,13 +23,21 @@ object Gamepad {
     /** Whether a controller is connected: the screens show its buttons only then. */
     var connected by mutableStateOf(false)
 
+    /** Whether it's a Steam Controller, which games need some help with. */
+    var steam by mutableStateOf(false)
+
+    /** Whether Steam is open as well, which makes that controller type and move the mouse. */
+    var steamOpen by mutableStateOf(false)
+
     fun start() {
         if (!Dirs.isWindows) return
         thread(isDaemon = true, name = "gamepad") {
-            val input = runCatching { Native.load("xinput1_4", XInput::class.java) }.getOrElse {
+            val pad = SteamPad.library()?.let { file -> runCatching { SteamPad.load(file) to Native.load(file.path, XInput::class.java) }.onFailure { Timber.w(it, "No Steam Controller support") }.getOrNull() }
+            val input = pad?.second ?: runCatching { Native.load("xinput1_4", XInput::class.java) }.getOrElse {
                 Timber.w(it, "No controller support")
                 return@thread
             }
+            var steamCheck = 0L
             val state = Memory(16)
             var held = 0
             var repeatAt = 0L
@@ -38,6 +46,17 @@ object Gamepad {
                 if (connected != (index != null)) connected = index != null
                 val key = if (index == null) 0 else key(state)
                 val now = System.currentTimeMillis()
+                val isSteam = pad?.first?.RommSteamPad() == 1
+                if (steam != isSteam) {
+                    steam = isSteam
+                    steamCheck = 0
+                    Timber.i("Steam Controller ${if (isSteam) "connected" else "gone"}")
+                }
+                if (steam && now >= steamCheck) {
+                    steamCheck = now + 20_000
+                    // On its own thread: it takes long enough to miss a button press
+                    thread(isDaemon = true) { steamOpen = SteamPad.steamIsOpen() }
+                }
                 if (key != held) {
                     held = key
                     if (key != 0) press(key)
