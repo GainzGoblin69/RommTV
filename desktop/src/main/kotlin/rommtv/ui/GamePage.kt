@@ -276,8 +276,8 @@ private fun year(time: Long) =
 private fun timeToBeat(info: RommRomDetail): String {
     fun hours(seconds: Int): String {
         val h = Math.round(seconds / 3600.0 * 2) / 2.0
-        return if (h == Math.floor(h)) "${h.toInt()} h" else "$h h"
+        return if (h == Math.floor(h)) "${h.toInt()}\u00A0h" else "$h\u00A0h"
     }
-    return listOfNotNull(info.hltbMain?.let { "Story ${hours(it)}" }, info.hltbExtra?.let { "Extras ${hours(it)}" }, info.hltbComplete?.let { "100% ${hours(it)}" })
+    return listOfNotNull(info.hltbMain?.let { "Story\u00A0${hours(it)}" }, info.hltbExtra?.let { "Extras\u00A0${hours(it)}" }, info.hltbComplete?.let { "100%\u00A0${hours(it)}" })
         .joinToString("  ·  ").ifBlank { "Not known" }
 }

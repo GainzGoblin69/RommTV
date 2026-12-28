@@ -164,7 +164,7 @@ private fun TopBar(state: AppState) {
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        Image(icon, null, Modifier.size(34.dp).clip(CircleShape))
+        Image(icon, null, Modifier.size(34.dp))
         Text("RomM TV", color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(14.dp))
         if (Gamepad.connected) PadButton("LB")
