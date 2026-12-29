@@ -29,8 +29,11 @@ fun main(args: Array<String>) {
     }
     Gamepad.start()
     Sounds.load()
-    if ("--picture" !in args) JoyCons.open()
+    if (args.none { it == "--picture" || it == "--front-test" }) JoyCons.open()
     // The build checks the packaged app really opens: it takes a picture of itself and closes
+    // Also for the build: another program's window opens in front and closes, as a game's does
+    val front = args.indexOf("--front-test").takeIf { it >= 0 }?.let { File(args[it + 1]) }
+    if (front != null) FrontTest.run(front)
     val picture = args.indexOf("--picture").takeIf { it >= 0 }?.let { File(args[it + 1]) }
     application {
         val scope = rememberCoroutineScope()
@@ -49,6 +52,7 @@ fun main(args: Array<String>) {
             icon = icon,
             state = windowState,
         ) {
+            LaunchedEffect(Unit) { Front.window = window }
             LaunchedEffect(Settings.fullScreen) {
                 windowState.placement = if (Settings.fullScreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
             }

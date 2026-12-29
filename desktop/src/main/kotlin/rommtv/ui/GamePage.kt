@@ -69,6 +69,7 @@ fun GamePage(
     preview: Pair<RommRomDetail, Activity.History>? = null,
     startPicking: Boolean = false,
     startGraphics: Boolean = false,
+    startFrames: Boolean = false,
 ) {
     val play = remember { FocusRequester() }
     var detail by remember(rom.id) { mutableStateOf(preview?.first) }
@@ -79,7 +80,9 @@ fun GamePage(
     val console = consoleOf(rom)
     var graphics by remember(rom.id) { mutableStateOf(startGraphics) }
     var preset by remember(rom.id) { mutableStateOf(SwitchGames.preset(rom.id)) }
-    val overlay = picking || graphics || picture != null
+    var framing by remember(rom.id) { mutableStateOf(startFrames) }
+    var frames by remember(rom.id) { mutableStateOf(SwitchGames.frames(rom.id)) }
+    val overlay = picking || graphics || framing || picture != null
     LaunchedEffect(rom.id, overlay, busy) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
@@ -104,6 +107,7 @@ fun GamePage(
                 if (e.type == KeyEventType.KeyDown) {
                     picking = false
                     graphics = false
+                    framing = false
                     picture = null
                 }
                 true
@@ -145,6 +149,7 @@ fun GamePage(
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
                         Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
                         if (console?.addon == true) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
+                        if (console?.addon == true) Pill("Extra frames: ${SwitchGames.framesName(frames)}") { if (state.busyWith == null) framing = true }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
                         if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
@@ -158,7 +163,7 @@ fun GamePage(
                     } else {
                         val result = state.results[rom.id].orEmpty()
                         if (result.isNotBlank()) Text(result, color = Look.Lime, fontSize = 16.sp, lineHeight = 22.sp)
-                        Text("To quit a game: Esc, or ${if (console?.addon == true) "hold " else ""}Start + Select on a controller. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
+                        Text("To quit a game: Esc, or ${if (console?.addon == true) "hold " else ""}Start + Select on a controller${if (console?.addon == true) " (+ and − on Joy-Cons)" else ""}. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
                     }
                 }
             }
@@ -207,10 +212,23 @@ fun GamePage(
             }
         }
         if (graphics) {
-            GraphicsPicker(preset, { graphics = false }) {
+            Picker("Graphics", SwitchGames.presets().map { Triple(it.id, it.name, "${it.lines}p, ${it.about}") }, "For this game only. If it runs slowly, pick a lower one.", preset, { graphics = false }) {
                 SwitchGames.setPreset(rom.id, it)
                 preset = it
                 graphics = false
+            }
+        }
+        if (framing) {
+            Picker(
+                "Extra frames",
+                SwitchGames.frameChoices(),
+                "For this game only, with Lossless.dll from your RomM server. Makes movement smoother, but takes some graphics power and adds a little delay.",
+                frames,
+                { framing = false },
+            ) {
+                SwitchGames.setFrames(rom.id, it)
+                frames = it
+                framing = false
             }
         }
         picture?.let { i -> FullPicture(state, shots, i, { picture = it }, { picture = null }) }
@@ -254,21 +272,25 @@ private fun SavePicker(saves: List<RommSave>, onClose: () -> Unit, onPick: (Romm
     }
 }
 
+/** One of [choices] (how it's kept, its name, what it's for). */
 @Composable
-private fun GraphicsPicker(current: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+private fun Picker(title: String, choices: List<Triple<String, String, String>>, about: String, current: String, onClose: () -> Unit, onPick: (String) -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val chosen = choices.firstOrNull { it.first == current } ?: choices.first()
     Shade(onClose) {
         Column(
             Modifier.width(620.dp).clip(RoundedCornerShape(18.dp)).background(Look.Panel).clickable(remember { MutableInteractionSource() }, null) {}.padding(26.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Text("Graphics", color = Look.Words, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            for (p in SwitchGames.presets()) {
-                val mine = p.id == current
-                SaveRow(p.name + (if (mine) "  ✓" else ""), "${p.lines}p, ${p.about}", if (mine) Modifier.focusRequester(first) else Modifier) { onPick(p.id) }
+            Text(title, color = Look.Words, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                for (choice in choices) {
+                    val mine = choice === chosen
+                    SaveRow(choice.second + (if (mine) "  ✓" else ""), choice.third, if (mine) Modifier.focusRequester(first) else Modifier) { onPick(choice.first) }
+                }
             }
-            Text("For this game only. If it runs slowly, pick a lower one.", color = Look.Quiet, fontSize = 14.sp)
+            Text(about, color = Look.Quiet, fontSize = 14.sp, lineHeight = 19.sp)
         }
     }
 }

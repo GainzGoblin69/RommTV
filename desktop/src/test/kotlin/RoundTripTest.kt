@@ -12,6 +12,7 @@ import rommtv.Library
 import rommtv.Player
 import rommtv.RetroArch
 import rommtv.SteamPad
+import rommtv.SwitchGames
 import rommtv.Sync
 import java.io.File
 import java.nio.file.Files
@@ -179,7 +180,12 @@ class RoundTripTest {
               echo save=/user/save/0000000000000000/AB12/0100ABCD00010000>> "%ROMM_INFO%"
               exit 0
             )
+            if not "%ROMM_SETUP_FRAMES%"=="" (
+              echo 0> "%ROMM_SETUP_FRAMES%"
+              exit 0
+            )
             if not "%1"=="-f" exit 5
+            echo %ROMM_FRAMES%> frames-seen.txt
             if not exist user\keys\prod.keys exit 6
             if not exist user\nand\system\Contents\registered\one.nca exit 7
             mkdir "%SAVE%" 2>nul
@@ -249,16 +255,27 @@ class RoundTripTest {
         assertFalse(File(slim, "romm-request.json").exists())
         JoyCons.folder = null
 
+        // Extra frames: a missing file is said but doesn't stop the game, then it's fetched and used
+        val seen = File(Dirs.base, "switch/app/frames-seen.txt")
+        SwitchGames.setFrames(rom.id, "120")
+        assertTrue("Lossless.dll isn't in" in play())
+        assertFalse("120" in seen.readText())
+        server.firmware["Lossless.dll"] = "made up".toByteArray()
+        assertFalse("extra frames" in play())
+        assertTrue("120" in seen.readText())
+        SwitchGames.setFrames(rom.id, SwitchGames.OFF)
+        assertEquals(listOf("off", "0", "60", "90", "120", "144"), SwitchGames.frameChoices(144).map { it.first })
+
         // A new version of the add-on replaces the program and leaves the save
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", (script + "\r\nrem newer").toByteArray())
         play()
-        assertEquals(mapOf("account/progress.bin" to "phonexx"), latest())
+        assertEquals(mapOf("account/progress.bin" to "phonexxxx"), latest())
         assertTrue("newer" in File(Dirs.base, "switch/app/RommTV-Switch.cmd").readText())
 
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", script.replace("echo 1>", "exit 9 &&").toByteArray())
         assertTrue("didn't start" in play())
-        assertEquals(listOf(720, 1080, 1620, 2160), rommtv.SwitchGames.presets(1440).map { it.lines })
-        assertEquals(listOf(720, 1080, 2160, 3240), rommtv.SwitchGames.presets(2160).map { it.lines })
+        assertEquals(listOf(720, 1080, 1620, 2160), SwitchGames.presets(1440).map { it.lines })
+        assertEquals(listOf(720, 1080, 2160, 3240), SwitchGames.presets(2160).map { it.lines })
     }
 
     private fun zip(vararg files: Pair<String, ByteArray>): ByteArray =

@@ -26,6 +26,13 @@ object Gamepad {
     /** Whether it's a Steam Controller, which games need some help with. */
     var steam by mutableStateOf(false)
 
+    /** Whether it's a Switch controller, real or from Switch 2 Connect. Games need the same help with those. */
+    var switchPad by mutableStateOf(false)
+
+    /** A game is running. Two programs can't talk to a Switch controller at once, so this one lets go of them. */
+    @Volatile
+    var playing = false
+
     /** Whether Steam is open as well, which makes that controller type and move the mouse. */
     var steamOpen by mutableStateOf(false)
 
@@ -38,6 +45,8 @@ object Gamepad {
                 return@thread
             }
             var steamCheck = 0L
+            var lastInFront = System.currentTimeMillis()
+            var letGo = false
             val state = Memory(16)
             var held = 0
             var repeatAt = 0L
@@ -52,7 +61,16 @@ object Gamepad {
                 }
                 if (connected != found) connected = found
                 val now = System.currentTimeMillis()
-                val isSteam = pad?.first?.RommSteamPad() == 1
+                val kind = pad?.first?.RommSteamPad() ?: 0
+                if (!playing) switchPad = kind == 2
+                // Also left to other programs' games while this window is in the background
+                if (inFront()) lastInFront = now
+                val away = playing || now - lastInFront > 5000
+                if (away != letGo) {
+                    letGo = away
+                    pad?.first?.RommPadPause(if (away) 1 else 0)
+                }
+                val isSteam = kind == 1
                 if (steam != isSteam) {
                     steam = isSteam
                     steamCheck = 0
@@ -96,10 +114,12 @@ object Gamepad {
         }
     }
 
+    private fun inFront() = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null
+
     /** Does nothing while another window (the game) is in front. */
     private fun press(code: Int) =
         SwingUtilities.invokeLater {
-            val target = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return@invokeLater
+            val target = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: Front.focus() ?: return@invokeLater
             for (id in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
                 target.dispatchEvent(KeyEvent(target, id, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED))
             }

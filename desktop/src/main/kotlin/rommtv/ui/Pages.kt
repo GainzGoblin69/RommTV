@@ -320,11 +320,11 @@ fun SettingsPage(state: AppState) {
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },
             Setting(
                 "Controller",
-                if (Gamepad.steam) "Steam Controller" else if (Gamepad.connected) "Connected" else "None found",
+                if (Gamepad.steam) "Steam Controller" else if (Gamepad.switchPad) "Switch controller" else if (Gamepad.connected) "Connected" else "None found",
                 when {
                     Gamepad.steam && Gamepad.steamOpen -> "Quit Steam while you play: it makes this controller type and move the mouse."
                     Gamepad.steam -> "Works here and in games. Steam doesn't need to be open."
-                    else -> "Xbox-style controllers and the Steam Controller work in the menus."
+                    else -> "Xbox-style, Switch and Steam Controllers all work in the menus."
                 },
             ) { },
             joyCons?.let { (value, about) ->

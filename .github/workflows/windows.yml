@@ -57,6 +57,16 @@ jobs:
           test -s build/pictures/0-real-window.png
 
       # Installs the version people have now, gives it some data, then updates it the way the app does
+      - name: Check that the window listens again after a game
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem build/compose/binaries/main/app -Recurse -Filter "RomM TV.exe")[0].FullName
+          $p = Start-Process $exe -ArgumentList "--front-test","$PWD\front.txt" -PassThru
+          $null = $p.WaitForExit(90000)
+          Get-Content front.txt
+          if ((Get-Content -Raw front.txt) -notmatch "during=false .*after=true") { throw "The window stayed deaf" }
+
       - name: Check that updating keeps your data
         timeout-minutes: 8
         shell: pwsh

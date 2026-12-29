@@ -153,6 +153,7 @@ class PicturesTest {
         picture("9-pick", page = { GamePage(it, roms[4], detail to history, startPicking = true) })
         val switch = roms.first { it.platformSlug == "switch" }
         picture("9a-graphics", page = { GamePage(it, switch, detail to history, startGraphics = true) })
+        picture("9a-frames", page = { GamePage(it, switch, detail to history, startFrames = true) })
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }

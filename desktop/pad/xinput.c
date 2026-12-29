@@ -1,8 +1,8 @@
 /*
- * Lets the Steam Controller work without Steam and without a driver.
+ * Lets the Steam Controller and Switch controllers work without Steam and without a driver.
  *
- * Windows lists it as a keyboard and mouse only. SDL (zlib license) can read it, so this offers what SDL reads
- * under the names of Windows' own Xbox controller functions. RomM TV reads its menus' buttons through it, and a
+ * Windows lists the first as a keyboard and mouse only, and the others as something few games understand. SDL (zlib
+ * license) can read them, so this offers what SDL reads under the names of Windows' own Xbox controller functions. RomM TV reads its menus' buttons through it, and a
  * copy beside RetroArch does the same for games. Real Xbox controllers are passed on to Windows, one place later.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -10,6 +10,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <stdlib.h>
 
 typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } Pad;
 typedef struct { DWORD packet; Pad pad; } State;
@@ -20,7 +21,8 @@ static CRITICAL_SECTION lock;
 static HANDLE looked;             /* set after the first look for a controller */
 static State now;                 /* guarded by lock */
 static Rumble rumble;             /* guarded by lock */
-static volatile LONG here, first; /* connected now; ever connected, so it keeps the first place */
+static volatile LONG here, first; /* what's connected now (see RommSteamPad); ever connected, so it keeps the first place */
+static volatile LONG paused;      /* Switch controllers are left to someone else for now */
 static BOOL game;                 /* started by RomM TV beside a game */
 
 static DWORD(WINAPI *realGet)(DWORD, State *);
@@ -33,6 +35,8 @@ static SHORT up(Sint16 v) { return v == -32768 ? 32767 : (SHORT)-v; } /* SDL cou
 
 static Pad readPad(SDL_Gamepad *g)
 {
+    /* In menus the button marked A confirms, wherever it is. Games go by place, like an Xbox controller. */
+    BOOL swap = !game && SDL_GetGamepadButtonLabel(g, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
     static const struct { SDL_GamepadButton from; WORD to; } map[] = {
         {SDL_GAMEPAD_BUTTON_DPAD_UP, 0x1}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0x2},
         {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0x4}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0x8},
@@ -46,6 +50,7 @@ static Pad readPad(SDL_Gamepad *g)
     Pad p = {0};
     for (int i = 0; i < (int)SDL_arraysize(map); i++)
         if (SDL_GetGamepadButton(g, map[i].from)) p.buttons |= map[i].to;
+    if (swap) p.buttons = (WORD)((p.buttons & ~0x3000) | ((p.buttons & 0x1000) << 1) | ((p.buttons & 0x2000) >> 1));
     p.lt = (BYTE)(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) >> 7);
     p.rt = (BYTE)(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) >> 7);
     p.lx = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX);
@@ -67,17 +72,42 @@ static SDL_Joystick *pretend(void)
     return SDL_OpenJoystick(SDL_AttachVirtualJoystick(&d));
 }
 
+/* Every controller there is, as one: any of them can use the menus */
+static Pad together(SDL_Gamepad *const *pads, int n)
+{
+    Pad all = readPad(pads[0]);
+    for (int i = 1; i < n; i++) {
+        Pad p = readPad(pads[i]);
+        all.buttons |= p.buttons;
+        if (abs(p.lx) > abs(all.lx)) all.lx = p.lx;
+        if (abs(p.ly) > abs(all.ly)) all.ly = p.ly;
+    }
+    return all;
+}
+
+static void switchPads(const char *on)
+{
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, on);
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, on);
+}
+
 static DWORD WINAPI watch(void *unused)
 {
-    SDL_Gamepad *pad = NULL;
+    SDL_Gamepad *pads[8] = {NULL}, *pad = NULL;
+    int count = 0;
+    LONG was = 0;
     SDL_Joystick *fake = NULL;
     Rumble sent = {0, 0};
     Uint64 lookAt = 0, start, rumbleAt = 0;
     (void)unused;
 
-    /* Only the Steam Controller: everything else already works through Windows */
+    /* Only the ones that need it: everything else already works through Windows */
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_HOME_LED, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOYCON_HOME_LED, "0");
+    was = paused;
+    switchPads(was ? "0" : "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_GAMEINPUT, "0");
@@ -92,6 +122,10 @@ static DWORD WINAPI watch(void *unused)
 
     for (;;) {
         Uint64 t = SDL_GetTicks();
+        if (was != paused) {
+            was = paused;
+            switchPads(was ? "0" : "1");
+        }
         SDL_UpdateGamepads();
         SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
         if (fake) {
@@ -99,18 +133,25 @@ static DWORD WINAPI watch(void *unused)
             SDL_SetJoystickVirtualButton(fake, SDL_GAMEPAD_BUTTON_START, t - start > 15000);
             SDL_SetJoystickVirtualButton(fake, SDL_GAMEPAD_BUTTON_BACK, t - start > 15000);
         }
-        if (pad && !SDL_GamepadConnected(pad)) { SDL_CloseGamepad(pad); pad = NULL; sent.low = sent.high = 0; }
-        if (!pad && t >= lookAt) {
+        for (int i = 0; i < count; i++) {
+            if (SDL_GamepadConnected(pads[i])) continue;
+            SDL_CloseGamepad(pads[i]);
+            pads[i--] = pads[--count];
+            sent.low = sent.high = 0;
+        }
+        if (t >= lookAt) {
             int n = 0;
             SDL_JoystickID *ids = SDL_GetGamepads(&n);
-            if (n > 0) pad = SDL_OpenGamepad(ids[0]);
+            for (int i = 0; i < n && count < 8; i++)
+                if (!SDL_GetGamepadFromID(ids[i]) && (pads[count] = SDL_OpenGamepad(ids[i])) != NULL) count++;
             SDL_free(ids);
             lookAt = t + 250;
         }
+        pad = count ? pads[0] : NULL;
         {
             Pad p = {0};
             Rumble r;
-            if (pad) p = readPad(pad);
+            if (pad) p = game ? readPad(pad) : together(pads, count);
             EnterCriticalSection(&lock);
             if (memcmp(&p, &now.pad, sizeof p)) { now.pad = p; now.packet++; }
             r = rumble;
@@ -122,7 +163,14 @@ static DWORD WINAPI watch(void *unused)
             }
         }
         if (pad) InterlockedExchange(&first, 1);
-        InterlockedExchange(&here, pad != NULL);
+        {
+            LONG kind = 0;
+            for (int i = 0; i < count; i++) {
+                LONG k = SDL_GetGamepadVendor(pads[i]) == 0x057E ? 2 : 1;
+                if (!kind || k < kind) kind = k;
+            }
+            InterlockedExchange(&here, kind);
+        }
         if (pad || t - start > 3000) SetEvent(looked);
         SDL_Delay(pad ? 4 : 30);
     }
@@ -163,7 +211,10 @@ static void ready(void)
     if (game) WaitForSingleObject(looked, 4000);
 }
 
-/* 1 while a Steam Controller is connected */
+/* Leaves Switch controllers alone (1) while another program talks to them, or reads them again (0) */
+__declspec(dllexport) void WINAPI RommPadPause(int on) { InterlockedExchange(&paused, on); ready(); }
+
+/* 1 while a Steam Controller is connected, 2 for a Switch controller, 0 for neither */
 __declspec(dllexport) int WINAPI RommSteamPad(void) { ready(); return here; }
 
 __declspec(dllexport) DWORD WINAPI XInputGetState(DWORD i, State *s)

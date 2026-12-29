@@ -18,6 +18,7 @@ import rommtv.Activity
 import rommtv.Console
 import rommtv.Consoles
 import rommtv.Dirs
+import rommtv.Front
 import rommtv.GameFiles
 import rommtv.Library
 import rommtv.Player
@@ -192,6 +193,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
                 }
             results = results + (rom.id to result)
             busyWith = null
+            if (player.ran) launch(Dispatchers.IO) { Front.take() }
             findInstalled()
             refreshLists()
         }

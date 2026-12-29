@@ -74,6 +74,49 @@ class SwitchGames(private val client: RommClient) {
             // Many games run without it, so a problem here doesn't stop the game
             runCatching { installFirmware(files, registered, onStep) }.onFailure { Timber.w(it, "Couldn't install the Switch firmware") }
         }
+        framesProblem = null
+        if (frames(rom.id) != OFF && !framesReady()) {
+            onStep("Setting up extra frames, the first time only", 0, 0)
+            // The game is playable without them
+            runCatching { installFrames(files) }.onFailure {
+                Timber.w(it, "No extra frames")
+                framesProblem = "Played without extra frames: ${it.message}."
+            }
+        }
+    }
+
+    // ---- extra frames, made between the real ones with the owner's own Lossless.dll
+
+    /** Why the last game didn't have the extra frames you chose, if it didn't. */
+    var framesProblem: String? = null
+        private set
+
+    private val lossless get() = File(user, "lossless/Lossless.dll")
+
+    /** Says which add-on the file was set up by: a newer one does it again. */
+    private val framesMark get() = File(user, "lossless/ready.txt")
+
+    private fun framesReady() = lossless.length() > 0 && framesMark.exists() && framesMark.readText() == version.readText()
+
+    private fun installFrames(files: List<RommFirmware>?) {
+        if (lossless.length() == 0L) {
+            val file =
+                (files ?: throw RommException("couldn't reach your RomM server")).firstOrNull { it.fileName.endsWith("lossless.dll", true) }
+                    ?: throw RommException("Lossless.dll isn't in the Switch platform's firmware in RomM")
+            lossless.parentFile.mkdirs()
+            client.download(client.firmwareUrl(file), lossless)
+        }
+        val answer = File(Dirs.temp, "switch-frames.txt").apply { delete() }
+        val process = start(listOf(File(Dirs.temp, "none.nsp").path), mapOf("ROMM_SETUP_FRAMES" to answer.path))
+        if (!process.waitFor(5, TimeUnit.MINUTES)) process.destroyForcibly()
+        when (val said = answer.takeIf { it.exists() }?.readText()?.trim()) {
+            "0" -> framesMark.writeText(version.readText())
+            null -> throw RommException("the Switch add-on in RomM is too old for them")
+            else -> {
+                lossless.delete()
+                throw RommException("your Lossless.dll couldn't be used (code $said). It should come from the Lossless Scaling folder on Steam")
+            }
+        }
     }
 
     private fun List<RommFirmware>.zips() = filter { it.fileName.endsWith(".zip", true) }
@@ -242,7 +285,7 @@ class SwitchGames(private val client: RommClient) {
             mapOf(
                 "ROMM_LOADED" to loaded.path, "ROMM_DOCKED" to if (picture.docked) "1" else "0", "ROMM_SCALE" to picture.scale.toString(),
                 "ROMM_ANISO" to picture.aniso.toString(), "ROMM_FILTER" to picture.filter.toString(),
-            )
+            ) + if (frames(rom.id) != OFF && framesReady()) mapOf("ROMM_FRAMES" to frames(rom.id)) else emptyMap()
         val started = System.currentTimeMillis()
         val process = start(listOf("-f", game.path), env)
         whilePlaying(process)
@@ -274,6 +317,22 @@ class SwitchGames(private val client: RommClient) {
         private val SCALES = mapOf(3 to 1f, 4 to 1.25f, 5 to 1.5f, 6 to 2f, 7 to 3f)
         private const val BILINEAR = 1
         private const val FSR = 6
+
+        const val OFF = "off"
+
+        /** "off", "0" for twice as many, or the rate to aim for. */
+        fun frames(romId: Int): String = Settings.text("frames:$romId", OFF)
+
+        fun setFrames(romId: Int, id: String) = Settings.setText("frames:$romId", id)
+
+        private fun screenRate() = runCatching { GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.displayMode.refreshRate }.getOrDefault(60)
+
+        /** What there is to choose, for a screen of [rate] Hz: how it's kept, its name, and what it's for. */
+        fun frameChoices(rate: Int = screenRate()): List<Triple<String, String, String>> =
+            listOf(Triple(OFF, "Off", "just the game's own frames"), Triple("0", "Double", "30 FPS looks like 60, 60 looks like 120")) +
+                listOf(60, 90, 120, 144, 165, 240).filter { rate >= it - 1 }.map { Triple("$it", "Aim for $it FPS", "adds as many as it takes") }
+
+        fun framesName(id: String) = frameChoices(999).firstOrNull { it.first == id }?.second ?: "Off"
 
         fun preset(romId: Int): String = Settings.text("graphics:$romId", "medium")
 

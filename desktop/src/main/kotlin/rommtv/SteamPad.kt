@@ -6,13 +6,16 @@ import timber.log.Timber
 import java.io.File
 
 /**
- * The Steam Controller, without Steam or a driver: see pad/xinput.c. The same files go beside RetroArch, and only
- * while that controller is in use, so every other controller works exactly as it did.
+ * The Steam Controller and Switch controllers, without Steam or a driver: see pad/xinput.c. The same files go beside
+ * RetroArch, and only while such a controller is in use, so every other one works exactly as it did.
  */
 object SteamPad {
     interface Pad : Library {
         @Suppress("FunctionName")
         fun RommSteamPad(): Int
+
+        @Suppress("FunctionName")
+        fun RommPadPause(on: Int)
     }
 
     private val files = listOf("SDL3.dll", "xinput1_4.dll", "dinput8.dll")
@@ -31,12 +34,12 @@ object SteamPad {
 
     fun load(file: File): Pad = Native.load(file.path, Pad::class.java)
 
-    /** Gets a program's folder ready for (or clears it of) the Steam Controller. True if it's ready. */
-    fun prepare(program: File, on: Boolean): Boolean =
+    /** Gets a program's folder ready for (or clears it of) such a controller, called [name]. True if it's ready. */
+    fun prepare(program: File, on: Boolean, name: String = "Steam Controller"): Boolean =
         runCatching {
             if (on && library() != null) {
                 files.forEach { File(folder, it).copyTo(File(program, it), overwrite = true) }
-                nameIt(program)
+                nameIt(program, name)
                 true
             } else {
                 files.forEach { File(program, it).delete() }
@@ -45,15 +48,14 @@ object SteamPad {
         }.onFailure { Timber.w(it, "Couldn't set the Steam Controller up for games") }.getOrDefault(false)
 
     /** RetroArch's button settings for an Xbox 360 controller, under the Steam Controller's name. */
-    private fun nameIt(program: File) {
+    private fun nameIt(program: File, name: String) {
         val settings = File(program, "autoconfig/xinput")
         val mine = File(settings, "Steam Controller (RomM TV).cfg")
-        if (mine.exists()) return
         val xbox = File(settings, "Xbox 360 Wired Controller.cfg").takeIf { it.exists() } ?: return
         mine.writeText(
             xbox.readText()
                 .replace(Regex("(?m)^input_device = .*$"), "input_device = \"Steam Controller (RomM TV)\"")
-                .replace(Regex("(?m)^input_device_display_name = .*$"), "input_device_display_name = \"Steam Controller\""),
+                .replace(Regex("(?m)^input_device_display_name = .*$"), "input_device_display_name = \"$name\""),
         )
     }
 

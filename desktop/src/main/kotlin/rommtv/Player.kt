@@ -11,6 +11,10 @@ import java.io.File
 class Player(private val client: RommClient, val files: GameFiles, val retroArch: RetroArch, val sync: Sync) {
     val switch = SwitchGames(client)
 
+    /** Whether the last game got as far as opening its window. */
+    var ran = false
+        private set
+
     fun play(
         rom: RommRom,
         console: Console,
@@ -20,6 +24,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         /** Set when you picked a particular save: it replaces this PC's, whatever the usual rules say. */
         pick: RommSave? = null,
     ): String {
+        ran = false
         if (console.addon) switch.ensure(rom, onStep) else retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
         val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
@@ -51,6 +56,9 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         val joyCons = if (console.addon) JoyCons.use(JoyCons.SWITCH) else null
 
         onStep("Playing", 0, 0)
+        ran = true
+        // Switch controllers can only talk to one program: from here on, that's the game
+        Gamepad.playing = true
         val start = System.currentTimeMillis()
         val earlier = sync.pendingPlays(rom.id)
         // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
@@ -59,6 +67,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             if (console.addon) switch.run(rom, game) { LastSpot.watch(it, rom.id) } else retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
+        Gamepad.playing = false
         if (console.addon) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
@@ -78,7 +87,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                     "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
                 },
             )
-        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, synced ?: note).joinToString(" ")
+        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, switch.framesProblem.takeIf { console.addon }, synced ?: note).joinToString(" ")
     }
 
     /** Sends saves that didn't make it earlier. Returns how many games are still waiting. */
