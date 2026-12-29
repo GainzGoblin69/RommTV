@@ -186,10 +186,10 @@ class RoundTripTest {
             val save = File(root, "User/$path")
             val other = File(root, "User/" + path.replace("GTST", "GOTH").replace("47545354", "474f5448")).apply { parentFile.mkdirs() }
             other.writeText("GOTHer game's")
-            val script = File(root, "stand-in.cmd")
+            val script = File(root, "app/stand-in.cmd") // cmd is only good with quotes if the first word has none
 val there = "%~2\\" + path.replace('/', '\\')
             script.writeText("@echo off\r\nmkdir \"${there.substringBeforeLast('\\')}\" 2>nul\r\n<nul set /p=GTST>> \"$there\"\r\n")
-            player.dolphin.command = { listOf("cmd", "/c", script.path) }
+            player.dolphin.command = { listOf("cmd", "/c", "stand-in.cmd") }
 
             fun play() = player.play(rom, console, { text, _, _ -> println("  $text") }, { error("No choice expected") }).also { println("-> $it") }
 
@@ -206,7 +206,7 @@ val there = "%~2\\" + path.replace('/', '\\')
             assertEquals("GOTHer game's", other.readText())
             assertEquals("GTST", root.walkTopDown().first { "save-backups" in it.path && it.isFile }.readText(), "The replaced save is kept")
             val saves = server.saves.size
-            player.dolphin.command = { listOf("cmd", "/c", "exit 0 & rem") }
+            script.writeText("@exit 0\r\n")
             play()
             assertEquals(saves, server.saves.size, "Nothing new, nothing sent")
         }
