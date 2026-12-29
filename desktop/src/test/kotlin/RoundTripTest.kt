@@ -181,11 +181,11 @@ class RoundTripTest {
               exit 0
             )
             if not "%ROMM_SETUP_FRAMES%"=="" (
-              echo 0> "%ROMM_SETUP_FRAMES%"
+              >"%ROMM_SETUP_FRAMES%" echo 0
               exit 0
             )
             if not "%1"=="-f" exit 5
-            echo %ROMM_FRAMES%> frames-seen.txt
+            >frames-seen.txt echo frames %ROMM_FRAMES%
             if not exist user\keys\prod.keys exit 6
             if not exist user\nand\system\Contents\registered\one.nca exit 7
             mkdir "%SAVE%" 2>nul
