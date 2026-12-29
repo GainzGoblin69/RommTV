@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -57,8 +58,21 @@ import javax.imageio.ImageIO
 @Composable
 fun App(state: AppState) {
     val focus = LocalFocusManager.current
+    // The current tab's own button: always there, so there's always somewhere to go on from
+    val tabButton = remember { FocusRequester() }
+    var selected by remember { mutableStateOf(false) }
+    if (state.signedIn) {
+        LaunchedEffect(state.tab, state.console?.name, state.open == null) {
+            // What was selected left with the old page. The new one may pick something itself (see returnHere)
+            delay(120)
+            if (!selected && state.open == null && state.conflict == null) {
+                state.returning = null
+                runCatching { tabButton.requestFocus() }
+            }
+        }
+    }
     Box(
-        Modifier.fillMaxSize().background(Look.Ground).onPreviewKeyEvent { e ->
+        Modifier.fillMaxSize().background(Look.Ground).onFocusChanged { selected = it.hasFocus }.onPreviewKeyEvent { e ->
             // Arrow keys (and a controller's stick, see Gamepad) move between buttons
             val down = e.type == KeyEventType.KeyDown
             val direction =
@@ -95,7 +109,8 @@ fun App(state: AppState) {
                 }
             if (down) {
                 Sounds.navigated()
-                // Nothing selected yet (the page just changed): select the first thing on it
+                // Nothing selected, for whatever reason: start from the tab's button
+                if (!selected && state.signedIn && state.open == null && state.conflict == null) runCatching { tabButton.requestFocus() }
                 if (!focus.moveFocus(direction) && direction == FocusDirection.Down) focus.moveFocus(FocusDirection.Next)
             }
             true
@@ -112,7 +127,7 @@ fun App(state: AppState) {
             } else {
                 Backdrop(state, state.backdrop ?: state.lists.recent.firstNotNullOfOrNull { state.rom(it.romId) })
                 Column(Modifier.fillMaxSize()) {
-                    TopBar(state)
+                    TopBar(state, tabButton)
                     val console = state.console
                     Box(Modifier.weight(1f)) {
                         places.SaveableStateProvider(console?.name ?: state.tab.name) { when {
@@ -155,9 +170,9 @@ fun SoftPicture(session: RommSession, urls: List<String>) {
 }
 
 @Composable
-private fun TopBar(state: AppState) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (state.returning == null) runCatching { first.requestFocus() } }
+private fun TopBar(state: AppState, button: FocusRequester) {
+    // Straight away when you change tabs. Not on the way back from a game or into a platform: those have their own place
+    LaunchedEffect(state.tab) { if (state.returning == null && state.console == null) runCatching { button.requestFocus() } }
     val icon = remember { BitmapPainter(ImageIO.read(Version::class.java.getResource("/icon.png")).toComposeImageBitmap()) }
     Row(
         Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 18.dp, bottom = 10.dp),
@@ -172,7 +187,7 @@ private fun TopBar(state: AppState) {
             val on = state.tab == tab
             Pill(
                 tab.label,
-                if (tab == Tab.HOME) Modifier.focusRequester(first) else Modifier,
+                if (on) Modifier.focusRequester(button) else Modifier,
                 if (on) Look.Lime else Color.Transparent,
                 if (on) Look.Ground else Look.Quiet,
             ) { state.go(tab) }

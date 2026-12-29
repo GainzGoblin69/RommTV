@@ -215,6 +215,15 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         }
     }
 
+    /** The platform you just came back from, to select it again. */
+    var leaving: Console? = null
+
+    /** Opens a platform with its first game selected. */
+    fun enter(platform: Console) {
+        returning = roms.firstOrNull { consoleOf(it) === platform }?.id
+        console = platform
+    }
+
     fun close() {
         returning = open?.id
         open = null
@@ -226,7 +235,10 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         when {
             choosing != null -> choosing.complete(null)
             open != null -> close()
-            console != null -> console = null
+            console != null -> {
+                leaving = console
+                console = null
+            }
             tab != Tab.HOME -> tab = Tab.HOME
         }
     }

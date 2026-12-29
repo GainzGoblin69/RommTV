@@ -169,8 +169,15 @@ private fun counts(roms: List<RommRom>): List<Pair<Console, Int>> {
 }
 
 @Composable
-private fun PlatformTile(state: AppState, console: Console, count: Int, modifier: Modifier) =
-    Selectable(modifier.height(88.dp), line = Look.Line, onClick = { state.console = console }) {
+private fun PlatformTile(state: AppState, console: Console, count: Int, modifier: Modifier) {
+    val here = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (state.leaving === console) {
+            state.leaving = null
+            runCatching { here.requestFocus() }
+        }
+    }
+    Selectable(modifier.height(88.dp).focusRequester(here), line = Look.Line, onClick = { state.enter(console) }) {
         Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             // RomM's own icons, as on its website
             val icons =
@@ -182,6 +189,7 @@ private fun PlatformTile(state: AppState, console: Console, count: Int, modifier
             }
         }
     }
+}
 
 @Composable
 fun PlatformsPage(state: AppState) {

@@ -1,3 +1,5 @@
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -71,6 +73,81 @@ class PicturesTest {
             val dots = (0 until 100).flatMap { x -> (0 until 100).map { y -> Color(picture.getRGB(x, y), true) } }.filter { it.alpha > 200 }
             val colored = dots.count { maxOf(it.red, it.green, it.blue) > 60 }
             assertTrue(dots.isNotEmpty() && colored * 50 > dots.size, "$name is drawn black: $colored of ${dots.size}")
+        }
+    }
+
+    /** With nothing but a controller's buttons (which arrive as keys, see Gamepad): every tab can be used, and left again. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun controllerReachesEverything() {
+        Dirs.base = java.nio.file.Files.createTempDirectory("romm keys").toFile()
+        val session = RommSession().apply { signIn("http://127.0.0.1:9", "x", "pc") }
+        val slugs = Consoles.all.map { it.slugs.first() }
+        val roms = (0 until 60).map { i -> slugs[i % slugs.size].let { p -> RommRom(i, 1, p, p, "Game $i", "$i.zip", 1_000L, null, null, emptyList()) } }
+        val state =
+            AppState(CoroutineScope(Dispatchers.Default), session).apply {
+                show(roms)
+                lists = Activity.Lists((4..9).map { Activity.Play(it, 1_000_000L * it) }, listOf(20, 21), listOf(2, 9))
+                installed = setOf(4, 7, 12)
+            }
+        ImageComposeScene(1360, 850, Density(1f)) { App(state) }.use { scene ->
+            var time = 0L
+
+            fun wait() =
+                repeat(6) {
+                    time += 60_000_000L
+                    scene.render(time)
+                    Thread.sleep(50)
+                }
+
+            fun press(vararg keys: Key) =
+                keys.forEach { key ->
+                    for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, type))
+                    wait()
+                }
+
+            fun look() = scene.render(time).let { image -> org.jetbrains.skia.Bitmap.makeFromImage(image).readPixels()!! }
+            wait()
+            press(Key.DirectionDown, Key.Enter)
+            assertTrue(state.open != null, "Home: a game opens")
+            press(Key.Escape, Key.DirectionRight, Key.Enter)
+            assertTrue(state.open != null, "Home: another game opens after coming back")
+            press(Key.Escape)
+
+            press(Key.PageDown)
+            assertTrue(state.tab == Tab.PLATFORMS)
+            press(Key.DirectionDown, Key.DirectionRight, Key.Enter)
+            val console = state.console
+            assertTrue(console != null, "Platforms: a platform opens")
+            press(Key.Enter)
+            assertTrue(state.open != null, "Platform: its first game is selected straight away")
+            press(Key.Escape, Key.Escape)
+            assertTrue(state.open == null && state.console == null, "Back at the platforms")
+            press(Key.Enter)
+            assertTrue(state.console === console, "The platform you came from is still selected")
+            press(Key.Escape)
+
+            press(Key.PageDown)
+            assertTrue(state.tab == Tab.INSTALLED)
+            press(Key.DirectionDown, Key.Enter)
+            assertTrue(state.open != null, "Installed: a game opens")
+            press(Key.Escape)
+
+            press(Key.PageDown)
+            assertTrue(state.tab == Tab.SETTINGS)
+            val before = look()
+            press(Key.DirectionDown)
+            val down = look()
+            press(Key.DirectionDown)
+            assertTrue(!before.contentEquals(down) && !down.contentEquals(look()), "Settings: the selection moves")
+
+            press(Key.PageDown)
+            assertTrue(state.tab == Tab.SEARCH)
+            press(Key.DirectionDown, Key.DirectionDown, Key.Enter)
+            assertTrue(state.open != null, "Search: a game opens")
+            // The shoulder buttons work from a game's page too
+            press(Key.PageDown, Key.PageDown, Key.DirectionDown, Key.Enter)
+            assertTrue(state.console != null, "From a game's page to Platforms, two tabs on")
         }
     }
 
