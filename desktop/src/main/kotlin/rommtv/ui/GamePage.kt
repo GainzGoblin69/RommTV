@@ -171,6 +171,8 @@ fun GamePage(
                         }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
+                        val report = remember(rom.id, busy) { SwitchGames.crashReport(rom.id).takeIf { it.exists() } }
+                        if (report != null && !busy) Pill("Crash report") { runCatching { ProcessBuilder("explorer.exe", "/select,", report.path).start() } }
                         if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
                         Pill("Back") { state.close() }
                     }

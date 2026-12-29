@@ -339,7 +339,33 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         val seconds = (System.currentTimeMillis() - started) / 1000
         Timber.i("The Switch add-on closed with $code after ${seconds}s")
         if (!loaded.exists()) throw RommException("The game didn't start" + (lastProblem()?.let { " ($it)" } ?: " (code $code)"))
-        if (code != 0) throw RommException("The game stopped unexpectedly after ${if (seconds < 90) "$seconds seconds" else "${seconds / 60} minutes"}. A lower Graphics setting can help")
+        if (code == 0) {
+            crashReport(rom.id).delete()
+            return
+        }
+        val extras = extrasFor(rom, game)
+        keepReport(rom, game, code, seconds)
+        val tip =
+            when {
+                "ROMM_UPDATE" in extras -> "Try the original version, without its update"
+                else -> "A lower Graphics setting can help"
+            }
+        throw RommException("The game crashed after ${if (seconds < 90) "$seconds seconds" else "${seconds / 60} minutes"}. $tip")
+    }
+
+    /** The log of a crash is kept apart: the next Switch game starts a new one. */
+    private fun keepReport(rom: RommRom, game: File, code: Int, seconds: Long) {
+        runCatching {
+            val log = File(user, "log/eden_log.txt").takeIf { it.exists() }?.readText().orEmpty()
+            val extras = listOf(RommExtras.UPDATE, RommExtras.DLC).flatMap { kind -> RommExtras.have(game.parentFile, kind).map { "$kind: ${it.name} (${it.length()} bytes)" } }
+            val about =
+                listOf(
+                    rom.title, "RomM TV ${Version.name}, add-on ${version.readText()}", "Ended with ${"%x".format(code)} after $seconds seconds",
+                    "Game: ${game.name} (${game.length()} bytes)", *extras.toTypedArray(),
+                    "Update used: ${usesUpdate(rom.id)}, version ${version(rom.id)}", "Graphics ${preset(rom.id)}, extra frames ${frames(rom.id)}",
+                )
+            crashReport(rom.id).apply { parentFile.mkdirs() }.writeText(about.joinToString("\r\n") + "\r\n\r\n" + log.takeLast(4_000_000))
+        }.onFailure { Timber.w(it, "Couldn't keep the crash report") }
     }
 
     private fun lastProblem(): String? =
@@ -365,6 +391,9 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         private const val FSR = 6
 
         const val OFF = "off"
+
+        /** What the add-on said about the last crash of a game, if its last run was one. */
+        fun crashReport(romId: Int) = File(Dirs.base, "crash-reports/$romId.txt")
 
         /** Whether the game's update is used. Off plays the version on the cartridge. */
         fun usesUpdate(romId: Int) = Settings.text("update:$romId", "on") == "on"

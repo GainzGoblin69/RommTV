@@ -435,6 +435,17 @@ val there = "%~2\\" + path.replace('/', '\\')
         assertEquals(mapOf("account/progress.bin" to "phonexxxxxxx"), latest())
         assertTrue("newer" in File(Dirs.base, "switch/app/RommTV-Switch.cmd").readText())
 
+        // A crash keeps its log; a good run clears it
+        val crashing = script.replace("if not \"%1\"==\"-f\" exit 5", "if exist crash.txt (\r\nmkdir user\\log 2>nul\r\n>user\\log\\eden_log.txt echo Crashed: here\r\necho x> \"%ROMM_LOADED%\"\r\nexit 77\r\n)")
+        server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", crashing.toByteArray())
+        play()
+        File(Dirs.base, "switch/app/crash.txt").writeText("x")
+        assertTrue("crashed" in play())
+        SwitchGames.crashReport(rom.id).readText().let { report -> assertTrue("Crashed: here" in report && "Good v1.2.0.nsp" in report && "4d after" in report, report) }
+        File(Dirs.base, "switch/app/crash.txt").delete()
+        play()
+        assertFalse(SwitchGames.crashReport(rom.id).exists())
+
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", script.replace("echo 1>", "exit 9 &&").toByteArray())
         assertTrue("didn't start" in play())
         assertEquals(listOf(720, 1080, 1620, 2160), SwitchGames.presets(1440).map { it.lines })
