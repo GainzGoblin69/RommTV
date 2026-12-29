@@ -2,6 +2,7 @@ package rommtv
 
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommException
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommFirmware
 import com.swordfish.lemuroid.lib.romm.RommRom
 import timber.log.Timber
@@ -75,6 +76,7 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
             runCatching { installFirmware(files, registered, onStep) }.onFailure { Timber.w(it, "Couldn't install the Switch firmware") }
         }
         framesProblem = null
+        extrasProblem = null
         if (frames(rom.id) != OFF && !framesReady()) {
             onStep("Setting up extra frames, the first time only", 0, 0)
             // The game is playable without them
@@ -85,9 +87,44 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         }
     }
 
+    // ---- updates and DLC
+
+    /** What's worth saying about the last game's update and DLC. */
+    private var extrasProblem: String? = null
+
+    /** What the add-on needs to know to use them. */
+    private fun extrasFor(rom: RommRom, game: File): Map<String, String> =
+        listOfNotNull(
+            RommExtras.folder(game.parentFile, RommExtras.UPDATE).takeIf { usesUpdate(rom.id) && RommExtras.have(game.parentFile, RommExtras.UPDATE).isNotEmpty() }?.let { "ROMM_UPDATE" to it.path },
+            RommExtras.folder(game.parentFile, RommExtras.DLC).takeIf { RommExtras.have(game.parentFile, RommExtras.DLC).isNotEmpty() }?.let { "ROMM_DLC" to it.path },
+        ).toMap()
+
+    override fun extras(rom: RommRom, game: File, onStep: (String, Long, Long) -> Unit) {
+        // The game is playable without them
+        runCatching { RommExtras.sync(client, rom.id, game.parentFile) { d, t -> onStep("Getting its update and DLC", d, t) } }.onFailure {
+            Timber.w(it, "Couldn't get updates and DLC")
+            if (it is RommException) extrasProblem = "Couldn't get this game's update or DLC: ${it.message}."
+        }
+        val env = extrasFor(rom, game)
+        if (env.isEmpty()) {
+            if (RommExtras.have(game.parentFile, RommExtras.UPDATE).isEmpty()) Settings.setText("version:${rom.id}", "")
+            return
+        }
+        onStep("Checking its update and DLC", 0, 0)
+        val said = runCatching { answers(game, env) }.onFailure { Timber.w(it, "Couldn't check updates and DLC") }.getOrNull() ?: return
+        val update = said["update"] ?: return // an older add-on, which doesn't know about them
+        val dlc = said["dlc"]?.toIntOrNull() ?: 0
+        if (update.isNotBlank()) Settings.setText("version:${rom.id}", update)
+        Timber.i("Update '$update', $dlc DLC")
+        val unread = listOfNotNull("update".takeIf { "ROMM_UPDATE" in env && update.isBlank() }, "DLC".takeIf { "ROMM_DLC" in env && dlc == 0 })
+        if (unread.isNotEmpty()) {
+            extrasProblem = "This game's ${unread.joinToString(" and ")} couldn't be used, so you played without. It may need newer keys than the prod.keys in RomM, or belong to another version of the game."
+        }
+    }
+
     // ---- extra frames, made between the real ones with the owner's own Lossless.dll
 
-    override val note get() = framesProblem
+    override val note get() = listOfNotNull(extrasProblem, framesProblem).joinToString(" ").ifBlank { null }
 
     /** Joy-Cons as real Switch controllers, with their motion, for this game only. */
     override fun controllers(rom: RommRom) = JoyCons.use(JoyCons.SWITCH)
@@ -189,14 +226,7 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
     /** Asks the add-on what the game is, which needs the keys. */
     private fun ask(rom: RommRom, game: File): Game {
         known[rom.id]?.let { return it }
-        val answer = File(Dirs.temp, "switch-info.txt").apply { delete() }
-        val process = start(listOf(game.path), mapOf("ROMM_INFO" to answer.path))
-        if (!process.waitFor(90, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            throw RommException("The Switch add-on is taking too long to start")
-        }
-        if (!answer.exists()) throw RommException("The Switch add-on couldn't start (code ${process.exitValue()})")
-        val said = answer.readLines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=').trim() }
+        val said = answers(game)
         if (said["keys"] == "0") {
             // So a corrected file is fetched next time
             File(user, "keys/prod.keys").delete()
@@ -209,6 +239,17 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         // The few games that save for the whole console, not for one player
         val device = File(mine.parentFile.parentFile, "0".repeat(32) + "/" + mine.name)
         return Game(id, mapOf("account" to mine, "device" to device)).also { known[rom.id] = it }
+    }
+
+    private fun answers(game: File, env: Map<String, String> = emptyMap()): Map<String, String> {
+        val answer = File(Dirs.temp, "switch-info.txt").apply { delete() }
+        val process = start(listOf(game.path), env + mapOf("ROMM_INFO" to answer.path))
+        if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw RommException("The Switch add-on is taking too long to start")
+        }
+        if (!answer.exists()) throw RommException("The Switch add-on couldn't start (code ${process.exitValue()})")
+        return answer.readLines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=').trim() }
     }
 
     private fun start(args: List<String>, env: Map<String, String>): Process =
@@ -290,7 +331,7 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
             mapOf(
                 "ROMM_LOADED" to loaded.path, "ROMM_DOCKED" to if (picture.docked) "1" else "0", "ROMM_SCALE" to picture.scale.toString(),
                 "ROMM_ANISO" to picture.aniso.toString(), "ROMM_FILTER" to picture.filter.toString(),
-            ) + if (frames(rom.id) != OFF && framesReady()) mapOf("ROMM_FRAMES" to frames(rom.id)) else emptyMap()
+            ) + extrasFor(rom, game) + if (frames(rom.id) != OFF && framesReady()) mapOf("ROMM_FRAMES" to frames(rom.id)) else emptyMap()
         val started = System.currentTimeMillis()
         val process = start(listOf("-f", game.path), env)
         whilePlaying(process)
@@ -324,6 +365,14 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         private const val FSR = 6
 
         const val OFF = "off"
+
+        /** Whether the game's update is used. Off plays the version on the cartridge. */
+        fun usesUpdate(romId: Int) = Settings.text("update:$romId", "on") == "on"
+
+        fun setUsesUpdate(romId: Int, on: Boolean) = Settings.setText("update:$romId", if (on) "on" else "off")
+
+        /** The version the update brings, once the add-on has read it. */
+        fun version(romId: Int) = Settings.text("version:$romId", "")
 
         /** "off", "0" for twice as many, or the rate to aim for. */
         fun frames(romId: Int): String = Settings.text("frames:$romId", OFF)

@@ -2,6 +2,7 @@ package rommtv
 
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommException
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommRom
 import java.io.File
 
@@ -24,7 +25,9 @@ class GameFiles(private val client: RommClient) {
     fun prepare(rom: RommRom, console: Console, onProgress: (Long, Long) -> Unit): File {
         primary(rom.id)?.let { return it }
         val dir = dir(rom.id).apply { mkdirs() }
-        val files = rom.files.filter { it.isTopLevel }.ifEmpty { rom.files }.filter { it.size > 0 }
+        // A Switch game's updates and DLC are fetched apart from it (see RommExtras)
+        val mine = if (console.isSwitch) rom.files.filterNot { RommExtras.isExtra(it) } else rom.files
+        val files = mine.filter { it.isTopLevel }.ifEmpty { mine }.filter { it.size > 0 }
         if (files.isEmpty()) throw RommException("RomM lists no files for this game")
         val total = files.sumOf { it.size }
         val have = files.sumOf { f -> Dirs.safeName(f.fileName).let { maxOf(File(dir, it).length(), File(dir, "$it.part").length()) } }

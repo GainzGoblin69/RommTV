@@ -83,6 +83,20 @@ class RommGameFiles(context: Context) {
             File(dir, File(dir, READY_MARKER).readText().trim()).takeIf { it.isFile && it.length() > 0 }
         }
 
+    /** Gets a downloaded Switch game's newest update and its DLC, if they aren't here yet. Blocking. */
+    fun syncExtras(
+        romId: Int,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        findReady(romId)?.let { RommExtras.sync(client, romId, it, onProgress) }
+    }
+
+    /** What's downloaded of a game's updates (RommExtras.UPDATE) or DLC (RommExtras.DLC). */
+    fun extras(
+        romId: Int,
+        kind: String,
+    ): List<File> = findReady(romId)?.let { RommExtras.have(it, kind) } ?: emptyList()
+
     fun isOnUsb(romId: Int): Boolean = usbStorage?.let { File(File(it.root, romId.toString()), READY_MARKER).exists() } ?: false
 
     /**
@@ -149,7 +163,12 @@ class RommGameFiles(context: Context) {
             (0 until (filesJson?.length() ?: 0)).map { filesJson!!.getJSONObject(it) }
                 .filter { f ->
                     val category = if (f.isNull("category")) "game" else f.optString("category", "game")
-                    category == "game" && !isExtra(File(f.getString("file_name")).extension, playable)
+                    (category == "game" || category.isBlank()) && !isExtra(File(f.getString("file_name")).extension, playable)
+                }
+                // A Switch game's updates and DLC are fetched apart from it (see syncExtras)
+                .filter { f ->
+                    systemId != SystemID.SWITCH.dbname ||
+                        !RommExtras.isExtra(RommRomFile(f.getInt("id"), f.getString("file_name"), 1, true, null))
                 }
                 .map { f -> Triple(f.getInt("id"), f.getString("file_name"), f.optLong("file_size_bytes")) }
                 .ifEmpty { throw RommException("This game has no game files on the server, only extras like artwork") }

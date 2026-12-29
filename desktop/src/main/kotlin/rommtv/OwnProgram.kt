@@ -8,6 +8,9 @@ interface OwnProgram {
     /** Gets the program and what it needs. */
     fun ensure(rom: RommRom, onStep: (String, Long, Long) -> Unit)
 
+    /** Gets what goes with the game: its updates and DLC. */
+    fun extras(rom: RommRom, game: File, onStep: (String, Long, Long) -> Unit) {}
+
     /** Packs the game's save into [bundle], or deletes [bundle] if there's no save yet. */
     fun pack(rom: RommRom, game: File, bundle: File)
 

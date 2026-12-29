@@ -77,6 +77,7 @@ import com.swordfish.lemuroid.lib.core.CoreUpdater
 import com.swordfish.lemuroid.lib.bios.BiosManager
 import com.swordfish.lemuroid.lib.romm.RommBiosFetcher
 import com.swordfish.lemuroid.lib.romm.RommException
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import com.swordfish.lemuroid.lib.library.CoreID
 import com.swordfish.lemuroid.lib.library.GameSystem
@@ -285,6 +286,35 @@ class GameDetailActivity : ComponentActivity() {
     }
 
     private var driverProblem: String? = null
+
+    /** Something to mention after the game about its update or DLC. */
+    private var extrasNote: String? = null
+
+    /** Whether to play with the game's update. */
+    private fun chooseVersion() {
+        val current = game ?: return
+        if (busy) return
+        val extras = RommExtras.wanted(detail?.files.orEmpty())
+        val dlc = extras.filter { it.first == RommExtras.DLC }.map { it.second.fileName.substringBeforeLast('.') }
+        val newest = SwitchAddon.version(applicationContext, current)
+        val choices =
+            if (extras.any { it.first == RommExtras.UPDATE }) {
+                arrayOf(if (newest.isBlank()) "Newest version" else "Version $newest", "Original version, without the update")
+            } else {
+                arrayOf("Original version (no update in RomM)")
+            }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (dlc.isEmpty()) "Update" else "Update, and ${dlc.size} DLC (always on)")
+            .setSingleChoiceItems(choices, if (choices.size > 1 && !SwitchAddon.usesUpdate(applicationContext, current)) 1 else 0) { dialog, which ->
+                dialog.dismiss()
+                if (choices.size > 1) {
+                    SwitchAddon.setUsesUpdate(applicationContext, current, which == 0)
+                    status = if (which == 0) "Playing with the update." else "Playing without the update. A save made with it may not open."
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
 
     /** Low, Medium, High or Max for this game, with the graphics driver behind a button. */
     private fun chooseGraphics() {
@@ -538,6 +568,29 @@ class GameDetailActivity : ComponentActivity() {
                 }
                 files.prepare(romId, current.systemId)
             }
+            if (switch) {
+                extrasNote = null
+                withContext(Dispatchers.IO) {
+                    // The game is playable without them
+                    runCatching {
+                        files.syncExtras(romId) { done, total ->
+                            if (cancelPrep) throw RommException("Cancelled")
+                            runOnUiThread {
+                                if (prep != null) prep = prep?.copy(doneBytes = done, totalBytes = total)
+                                if (total > 0) status = "Getting its update and DLC… ${done * 100 / total}%"
+                            }
+                        }
+                    }.onFailure {
+                        if (cancelPrep) throw it
+                        Timber.w(it, "Couldn't get updates and DLC")
+                        if (it is RommException) extrasNote = "Couldn't get this game's update or DLC: ${it.message}."
+                    }
+                    runCatching { SwitchAddon.checkExtras(applicationContext, current) }
+                        .onFailure { Timber.w(it, "Couldn't check updates and DLC") }
+                        .getOrNull()?.let { extrasNote = it }
+                }
+                status = ""
+            }
             set(p.copy(game = StepState.DONE))
             refreshOnTv()
             return true
@@ -790,7 +843,7 @@ class GameDetailActivity : ComponentActivity() {
                                 ?: driverProblem?.let { why -> "The recommended graphics driver couldn't be installed: $why." }
                                 ?: "Playing again may get further; if not, try lower Graphics or another driver there."
                         "The game closed because of a problem ($it). $advice"
-                    }, note).joinToString(" ")
+                    }, extrasNote.takeIf { switch }, note).joinToString(" ")
             }
             refreshOnTv()
             refreshDetail()
@@ -988,6 +1041,7 @@ class GameDetailActivity : ComponentActivity() {
                             TvButton("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { showSaves = true }
                             if (SwitchAddon.isSwitch(current)) {
                                 TvButton("Graphics") { chooseGraphics() }
+                                if (RommExtras.wanted(info?.files.orEmpty()).isNotEmpty()) TvButton("Update and DLC") { chooseVersion() }
                             } else {
                                 TvButton(if (cheatsOn > 0) "Cheats ($cheatsOn on)" else "Cheats") { showCheats = true }
                             }

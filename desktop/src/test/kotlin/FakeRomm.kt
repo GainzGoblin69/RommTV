@@ -10,6 +10,24 @@ import java.util.concurrent.Executors
 class FakeRomm(private val game: ByteArray, private val slug: String = "gb", private val gameName: String = "Counter: Test?.gb") {
     val firmware = linkedMapOf<String, ByteArray>()
 
+    /** Files in the game's folders on the server: "update/a.nsp" and so on. */
+    val extras = linkedMapOf<String, ByteArray>()
+    val downloads = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    private fun rom(): JSONObject {
+        val files = JSONArray().put(JSONObject().put("id", 70).put("file_name", gameName).put("file_size_bytes", game.size).put("is_top_level", true).put("category", JSONObject.NULL))
+        extras.entries.forEachIndexed { i, (path, bytes) ->
+            val folder = path.substringBefore('/', "")
+            files.put(
+                JSONObject().put("id", 700 + i).put("file_name", path.substringAfter('/')).put("file_size_bytes", bytes.size)
+                    .put("is_top_level", folder.isEmpty()).put("category", folder.ifEmpty { JSONObject.NULL }),
+            )
+        }
+        return JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", slug).put("platform_fs_slug", slug)
+            .put("name", "Counter").put("fs_name", gameName).put("fs_size_bytes", game.size).put("files", files)
+            .put("rom_user", JSONObject().put("last_played", "2026-12-27T21:00:00Z"))
+    }
+
     class Save(val id: Int, val bytes: ByteArray, val emulator: String, val slot: String)
 
     val saves = mutableListOf<Save>()
@@ -78,12 +96,13 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
                 x.json(JSONObject())
             }
             path == "/api/roms" -> {
-                val file = JSONObject().put("id", 70).put("file_name", gameName).put("file_size_bytes", game.size).put("is_top_level", true)
-                val rom =
-                    JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", slug).put("platform_fs_slug", slug)
-                        .put("name", "Counter").put("fs_name", gameName).put("fs_size_bytes", game.size).put("files", JSONArray().put(file))
-                        .put("rom_user", JSONObject().put("last_played", "2026-12-27T21:00:00Z"))
-                x.json(JSONObject().put("items", JSONArray().put(rom)).put("total", 1))
+                x.json(JSONObject().put("items", JSONArray().put(rom())).put("total", 1))
+            }
+            path == "/api/roms/7" -> x.json(rom())
+            Regex("/api/roms/7\\d\\d/files/content/.*").matches(path) -> {
+                val at = path.split('/')[3].toInt() - 700
+                downloads += extras.keys.elementAt(at)
+                x.answer(200, extras.values.elementAt(at))
             }
             path.startsWith("/api/roms/70/files/content/") -> x.answer(200, game)
             path == "/api/firmware" ->

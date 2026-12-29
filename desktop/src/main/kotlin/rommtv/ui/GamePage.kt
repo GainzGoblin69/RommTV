@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommRomDetail
 import com.swordfish.lemuroid.lib.romm.RommSave
@@ -72,6 +73,7 @@ fun GamePage(
     startGraphics: Boolean = false,
     startFrames: Boolean = false,
     startControls: Boolean = false,
+    startVersions: Boolean = false,
 ) {
     val play = remember { FocusRequester() }
     var detail by remember(rom.id) { mutableStateOf(preview?.first) }
@@ -86,7 +88,9 @@ fun GamePage(
     var frames by remember(rom.id) { mutableStateOf(SwitchGames.frames(rom.id)) }
     var holding by remember(rom.id) { mutableStateOf(startControls) }
     var controls by remember(rom.id) { mutableStateOf(DolphinGames.wiiControls(rom.id)) }
-    val overlay = picking || graphics || framing || holding || picture != null
+    var versions by remember(rom.id) { mutableStateOf(startVersions) }
+    var updated by remember(rom.id, busy) { mutableStateOf(SwitchGames.usesUpdate(rom.id)) }
+    val overlay = picking || graphics || framing || holding || versions || picture != null
     LaunchedEffect(rom.id, overlay, busy, state.backInFront) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
@@ -103,6 +107,10 @@ fun GamePage(
         }
     }
     val installed = rom.id in state.installed
+    val extras = remember(info) { if (console?.isSwitch == true) RommExtras.wanted(info?.files ?: rom.files) else emptyList() }
+    val dlc = extras.filter { it.first == RommExtras.DLC }.map { it.second }
+    val hasUpdate = extras.any { it.first == RommExtras.UPDATE }
+    val newest = remember(rom.id, busy) { SwitchGames.version(rom.id) }
 
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
@@ -113,6 +121,7 @@ fun GamePage(
                     graphics = false
                     framing = false
                     holding = false
+                    versions = false
                     picture = null
                 }
                 true
@@ -156,6 +165,10 @@ fun GamePage(
                         if (console?.addon == true) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
                         if (console?.isWii == true) Pill("Controls: ${DolphinGames.wiiControlsName(controls)}") { if (state.busyWith == null) holding = true }
                         if (console?.isSwitch == true) Pill("Extra frames: ${SwitchGames.framesName(frames)}") { if (state.busyWith == null) framing = true }
+                        if (extras.isNotEmpty()) {
+                            val version = if (!hasUpdate) null else if (!updated) "Original version" else if (newest.isBlank()) "Newest version" else "Version $newest"
+                            Pill(listOfNotNull(version, "${dlc.size} DLC".takeIf { dlc.isNotEmpty() }).joinToString(" + ")) { if (state.busyWith == null) versions = true }
+                        }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
                         if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
@@ -237,6 +250,21 @@ fun GamePage(
                 SwitchGames.setFrames(rom.id, it)
                 frames = it
                 framing = false
+            }
+        }
+        if (versions) {
+            val with = if (newest.isBlank()) "Newest version" else "Version $newest"
+            Picker(
+                "Update and DLC",
+                if (hasUpdate) listOf(Triple("on", with, "uses the update in RomM"), Triple("off", "Original version", "if the update causes trouble")) else listOf(Triple("on", "Original version", "there's no update for this game in RomM")),
+                (if (dlc.isEmpty()) "No DLC in RomM. " else "DLC, always on: " + dlc.joinToString(", ") { it.fileName.substringBeforeLast('.') }.take(300) + ". ") +
+                    "Both come from the game's update and dlc folders in RomM. A save made with the update may not open without it.",
+                if (updated || !hasUpdate) "on" else "off",
+                { versions = false },
+            ) {
+                if (hasUpdate) SwitchGames.setUsesUpdate(rom.id, it == "on")
+                updated = SwitchGames.usesUpdate(rom.id)
+                versions = false
             }
         }
         if (holding) {

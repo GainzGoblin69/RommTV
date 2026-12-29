@@ -42,7 +42,7 @@ class Library(private val client: RommClient) {
     private fun write(r: RommRom) =
         JSONObject().put("id", r.id).put("p", r.platformId).put("ps", r.platformSlug).put("pf", r.platformFsSlug).put("t", r.title)
             .put("n", r.fsName).put("s", r.size).putOpt("cp", r.coverPath).putOpt("cu", r.coverUrl)
-            .put("f", JSONArray(r.files.map { JSONObject().put("i", it.id).put("n", it.fileName).put("s", it.size).put("t", it.isTopLevel) }))
+            .put("f", JSONArray(r.files.map { JSONObject().put("i", it.id).put("n", it.fileName).put("s", it.size).put("t", it.isTopLevel).putOpt("c", it.category) }))
 
     private fun read(o: JSONObject): RommRom {
         val files = o.getJSONArray("f")
@@ -51,7 +51,7 @@ class Library(private val client: RommClient) {
             o.optString("cp").ifBlank { null }, o.optString("cu").ifBlank { null },
             (0 until files.length()).map { i ->
                 val f = files.getJSONObject(i)
-                RommRomFile(f.getInt("i"), f.getString("n"), f.getLong("s"), f.getBoolean("t"), null)
+                RommRomFile(f.getInt("i"), f.getString("n"), f.getLong("s"), f.getBoolean("t"), null, f.optString("c").ifBlank { null })
             },
         )
     }

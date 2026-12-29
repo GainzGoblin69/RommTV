@@ -18,7 +18,7 @@ sourceSets {
 }
 
 val copyShared by tasks.registering(Sync::class) {
-    from(shared) { include("com/swordfish/lemuroid/lib/romm/RommClient.kt", "com/swordfish/lemuroid/lib/romm/RommDisc.kt") }
+    from(shared) { include("com/swordfish/lemuroid/lib/romm/RommClient.kt", "com/swordfish/lemuroid/lib/romm/RommDisc.kt", "com/swordfish/lemuroid/lib/romm/RommExtras.kt") }
     into(layout.buildDirectory.dir("shared"))
 }
 

@@ -34,6 +34,8 @@ data class RommRomFile(
     val size: Long,
     val isTopLevel: Boolean,
     val crc: String?,
+    /** RomM's name for the folder it's in: "update", "dlc", "manual" and so on. Null or "game" for the game itself. */
+    val category: String? = null,
 )
 
 data class RommRom(
@@ -148,6 +150,7 @@ data class RommRomDetail(
     val platformFsSlug: String,
     val lastPlayed: String?,
     val sizeBytes: Long,
+    val files: List<RommRomFile> = emptyList(),
 )
 
 data class RommDeviceCode(
@@ -324,20 +327,27 @@ class RommClient(private val session: RommSession) {
         return RomPage(roms, items.length(), json.optInt("total", offset + items.length()))
     }
 
+    /** A game's files as the server has them right now. */
+    fun romFiles(romId: Int): List<RommRomFile> = parseFiles(JSONObject(getJson(url("api/roms").addPathSegment(romId.toString()).build())))
+
+    private fun parseFiles(r: JSONObject): List<RommRomFile> {
+        val files = r.optJSONArray("files") ?: JSONArray()
+        return (0 until files.length()).map { i ->
+            val f = files.getJSONObject(i)
+            RommRomFile(
+                id = f.getInt("id"),
+                fileName = f.getString("file_name"),
+                size = f.optLong("file_size_bytes"),
+                isTopLevel = f.optBoolean("is_top_level", true),
+                crc = f.optStringOrNull("crc_hash"),
+                category = f.optStringOrNull("category"),
+            )
+        }
+    }
+
     private fun parseRom(r: JSONObject): RommRom? {
         if (r.optBoolean("missing_from_fs", false)) return null
-        val filesJson = r.optJSONArray("files") ?: JSONArray()
-        val files =
-            (0 until filesJson.length()).map { i ->
-                val f = filesJson.getJSONObject(i)
-                RommRomFile(
-                    id = f.getInt("id"),
-                    fileName = f.getString("file_name"),
-                    size = f.optLong("file_size_bytes"),
-                    isTopLevel = f.optBoolean("is_top_level", true),
-                    crc = f.optStringOrNull("crc_hash"),
-                )
-            }
+        val files = parseFiles(r)
         return RommRom(
             id = r.getInt("id"),
             platformId = r.getInt("platform_id"),
@@ -561,6 +571,7 @@ class RommClient(private val session: RommSession) {
             platformFsSlug = r.optString("platform_fs_slug"),
             lastPlayed = r.optJSONObject("rom_user")?.optStringOrNull("last_played"),
             sizeBytes = r.optLong("fs_size_bytes"),
+            files = parseFiles(r),
         )
     }
 

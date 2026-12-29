@@ -230,6 +230,10 @@ class PicturesTest {
         picture("9-pick", page = { GamePage(it, roms[4], detail to history, startPicking = true) })
         val switch = roms.first { it.platformSlug == "switch" }
         picture("9a-graphics", page = { GamePage(it, switch, detail to history, startGraphics = true) })
+        val extra = { name: String, kind: String -> com.swordfish.lemuroid.lib.romm.RommRomFile(1, name, 5, false, null, kind) }
+        val withExtras = detail.copy(files = listOf(extra("Test Game v1.4.0.nsp", "update"), extra("Winter Island.nsp", "dlc"), extra("Hero Costumes.nsp", "dlc")))
+        picture("9a-switch", page = { GamePage(it, switch, withExtras to history) })
+        picture("9a-versions", page = { GamePage(it, switch, withExtras to history, startVersions = true) })
         picture("9a-frames", page = { GamePage(it, switch, detail to history, startFrames = true) })
         val wii = RommRom(91, 1, "wii", "wii", "Test Wii game", "w.iso", 4_000_000_000L, null, null, emptyList())
         picture("9a-wii", page = { GamePage(it, wii, detail to history, startControls = true) })

@@ -1,4 +1,5 @@
 import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommSession
 import com.swordfish.lemuroid.lib.romm.RommTokenPoll
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -291,6 +292,17 @@ val there = "%~2\\" + path.replace('/', '\\')
         }
     }
 
+    @Test
+    fun knowsUpdatesFromDlc() {
+        fun file(name: String, category: String? = null) = com.swordfish.lemuroid.lib.romm.RommRomFile(1, name, 5, category == null, null, category)
+
+        fun kinds(vararg files: com.swordfish.lemuroid.lib.romm.RommRomFile) = RommExtras.wanted(files.toList()).map { it.first + ":" + it.second.fileName }
+        assertEquals(emptyList(), kinds(file("Game [0100ABCD00010000][v0].nsp"), file("Game (USA).nsp"), file("cover.png", "dlc")))
+        assertEquals(listOf("update:G [0100ABCD00010800][v131072].nsp", "dlc:G [0100ABCD00011001][v0].nsp"), kinds(file("G [0100ABCD00010800][v65536].nsp"), file("G [0100ABCD00010800][v131072].nsp"), file("G [0100ABCD00011001][v0].nsp")), "Loose files, by their names")
+        assertEquals(listOf("update:G 1.10.0.nsp"), kinds(file("G 1.9.0.nsp", "update"), file("G 1.10.0.nsp", "update"), file("G 1.2.nsp", "update")))
+        assertEquals(2, kinds(file("one.nsp", "update"), file("two.nsp", "update")).size, "Can't tell which is newest: the add-on decides")
+    }
+
     /**
      * The whole Switch flow with a stand-in for the add-on: a script that answers what the game is, and adds a line
      * to its save each time it's played.
@@ -305,6 +317,9 @@ val there = "%~2\\" + path.replace('/', '\\')
             set SAVE=user\nand\user\save\0000000000000000\AB12\0100ABCD00010000
             if not "%ROMM_INFO%"=="" (
               echo keys=1> "%ROMM_INFO%"
+              if exist "%ROMM_UPDATE%\Good v1.2.0.nsp" echo update=1.2.0>> "%ROMM_INFO%"
+              if not exist "%ROMM_UPDATE%\Good v1.2.0.nsp" echo update=>> "%ROMM_INFO%"
+              if exist "%ROMM_DLC%\Pack.nsp" echo dlc=1>> "%ROMM_INFO%"
               echo id=0100ABCD00010000>> "%ROMM_INFO%"
               echo save=/user/save/0000000000000000/AB12/0100ABCD00010000>> "%ROMM_INFO%"
               exit 0
@@ -315,6 +330,7 @@ val there = "%~2\\" + path.replace('/', '\\')
             )
             if not "%1"=="-f" exit 5
             >frames-seen.txt echo frames %ROMM_FRAMES%
+            >extras-seen.txt echo update "%ROMM_UPDATE%" dlc "%ROMM_DLC%"
             if not exist user\keys\prod.keys exit 6
             if not exist user\nand\system\Contents\registered\one.nca exit 7
             mkdir "%SAVE%" 2>nul
@@ -386,6 +402,24 @@ val there = "%~2\\" + path.replace('/', '\\')
 
         // Extra frames: a missing file is said but doesn't stop the game, then it's fetched and used
         val seen = File(Dirs.base, "switch/app/frames-seen.txt")
+        // Updates and DLC: the newest update and all DLC come down once, beside the game, and older ones go again
+        fun seen() = File(Dirs.base, "switch/app/extras-seen.txt").readText().trim()
+        val folder = File(Dirs.games, "7/extras")
+        assertEquals("update \"\" dlc \"\"", seen())
+        server.extras += listOf("update/Good v1.1.0.nsp" to "old".toByteArray(), "update/Good v1.0.12.nsp" to "older".toByteArray(), "dlc/Pack.nsp" to "dlc!".toByteArray(), "manual/Book.pdf" to "no".toByteArray())
+        assertTrue("couldn't be used" in play(), "An update the add-on can't read is mentioned")
+        assertEquals(listOf("dlc/Pack.nsp", "update/Good v1.1.0.nsp"), folder.walkTopDown().filter { it.isFile }.map { it.relativeTo(folder).invariantSeparatorsPath }.sorted().toList())
+        server.extras["update/Good v1.2.0.nsp"] = "new".toByteArray()
+        assertFalse("couldn't be used" in play())
+        assertEquals(listOf("update/Good v1.1.0.nsp", "dlc/Pack.nsp", "update/Good v1.2.0.nsp"), server.downloads.toList(), "Only what's new is downloaded")
+        assertEquals(listOf("Good v1.2.0.nsp"), File(folder, "update").list()!!.toList())
+        assertEquals("1.2.0", SwitchGames.version(rom.id))
+        assertEquals("update \"${File(folder, "update").path}\" dlc \"${File(folder, "dlc").path}\"".replace("é", "?"), seen().replace(Regex("[^\\x20-\\x7E]+"), "?"))
+        SwitchGames.setUsesUpdate(rom.id, false)
+        play()
+        assertTrue(seen().startsWith("update \"\" dlc \"") && "extras" in seen(), "The original version, with its DLC: ${seen()}")
+        SwitchGames.setUsesUpdate(rom.id, true)
+
         SwitchGames.setFrames(rom.id, "120")
         assertTrue("Lossless.dll isn't in" in play())
         assertFalse("120" in seen.readText())

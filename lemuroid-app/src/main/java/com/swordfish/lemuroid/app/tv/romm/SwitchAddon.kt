@@ -19,6 +19,7 @@ import com.swordfish.lemuroid.app.shared.game.BaseGameActivity
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommFirmware
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
 import com.swordfish.lemuroid.lib.romm.RommSession
@@ -65,9 +66,10 @@ object SwitchAddon {
         context: Context,
         method: String,
         arg: String? = null,
+        extras: Bundle? = null,
     ): Bundle {
         val result =
-            context.contentResolver.call(BRIDGE, method, arg, null)
+            context.contentResolver.call(BRIDGE, method, arg, extras)
                 ?: throw IllegalStateException("The Switch add-on didn't answer")
         if (!result.getBoolean("ok")) throw IllegalStateException(result.getString("error") ?: "The Switch add-on had a problem")
         return result
@@ -368,6 +370,76 @@ object SwitchAddon {
         call(context, "applyFrames", choice)
     }
 
+    // ---- updates and DLC, from the game's own folder in RomM
+
+    fun usesUpdate(
+        context: Context,
+        game: Game,
+    ) = prefs(context).getBoolean("update:" + game.fileUri, true)
+
+    fun setUsesUpdate(
+        context: Context,
+        game: Game,
+        on: Boolean,
+    ) = prefs(context).edit().putBoolean("update:" + game.fileUri, on).apply()
+
+    /** The version the update brings, once the add-on has read it; blank before that. */
+    fun version(
+        context: Context,
+        game: Game,
+    ): String = prefs(context).getString("version:" + game.fileUri, null).orEmpty()
+
+    /** The update and DLC files to play with, readable by the add-on (and nothing else). */
+    private fun shareExtras(
+        context: Context,
+        game: Game,
+    ): ArrayList<String> {
+        val romId = RommSync.romId(game) ?: return arrayListOf()
+        val files = RommGameFiles(context)
+        val kinds = listOfNotNull(RommExtras.UPDATE.takeIf { usesUpdate(context, game) }, RommExtras.DLC)
+        return kinds.flatMapTo(arrayListOf()) { kind ->
+            files.extras(romId, kind).map { file ->
+                val uri =
+                    Uri.Builder().scheme("content").authority(context.packageName + ".games")
+                        .appendPath(romId.toString()).appendPath("extras").appendPath(kind).appendPath(file.name).build()
+                context.grantUriPermission(PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                uri.toString()
+            }
+        }
+    }
+
+    /** Has the add-on read them. Returns something to mention, or null. Blocking. */
+    fun checkExtras(
+        context: Context,
+        game: Game,
+    ): String? {
+        val romId = RommSync.romId(game) ?: return null
+        val files = RommGameFiles(context)
+        val shared = shareExtras(context, game)
+        if (files.extras(romId, RommExtras.UPDATE).isEmpty()) prefs(context).edit().remove("version:" + game.fileUri).apply()
+        if (shared.isEmpty()) return null
+        val said =
+            call(
+                context,
+                "extras",
+                shareGame(context, game).toString(),
+                Bundle().apply {
+                    putStringArrayList("files", shared)
+                    putString("programId", programId(context, game))
+                },
+            )
+        val update = said.getString("update").orEmpty()
+        if (update.isNotBlank()) prefs(context).edit().putString("version:" + game.fileUri, update).apply()
+        val unread =
+            listOfNotNull(
+                "update".takeIf { update.isBlank() && usesUpdate(context, game) && files.extras(romId, RommExtras.UPDATE).isNotEmpty() },
+                "DLC".takeIf { said.getInt("dlc") == 0 && files.extras(romId, RommExtras.DLC).isNotEmpty() },
+            )
+        if (unread.isEmpty()) return null
+        return "This game's ${unread.joinToString(" and ")} couldn't be used, so you played without. It may need newer keys than the " +
+            "prod.keys in RomM, or belong to another version of the game."
+    }
+
     // ---- graphics drivers (blocking)
 
     class Drivers(
@@ -504,6 +576,7 @@ object SwitchAddon {
             Intent(Intent.ACTION_VIEW)
                 .setClassName(PACKAGE, launcher)
                 .setDataAndType(shareGame(activity, game), "application/octet-stream")
+                .putStringArrayListExtra("extras", shareExtras(activity, game))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         activity.runOnUiThread {
             @Suppress("DEPRECATION")
@@ -517,6 +590,9 @@ class SwitchGameProvider : ContentProvider() {
     private fun file(uri: Uri): File {
         val parts = uri.pathSegments
         val romId = parts.firstOrNull()?.toIntOrNull() ?: throw FileNotFoundException()
+        if (parts.size == 4 && parts[1] == "extras" && (parts[2] == RommExtras.UPDATE || parts[2] == RommExtras.DLC)) {
+            return RommGameFiles(context!!).extras(romId, parts[2]).firstOrNull { it.name == parts[3] } ?: throw FileNotFoundException()
+        }
         val file = RommGameFiles(context!!).primaryFile(romId) ?: throw FileNotFoundException()
         if (parts.size != 2 || parts[1] != file.name) throw FileNotFoundException()
         return file

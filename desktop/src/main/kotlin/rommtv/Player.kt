@@ -32,6 +32,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         own?.ensure(rom, onStep) ?: retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
         val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
+        own?.extras(rom, game, onStep)
 
         onStep("Checking your save", 0, 0)
         val save = sync.saveFile(rom.id, console, game)
