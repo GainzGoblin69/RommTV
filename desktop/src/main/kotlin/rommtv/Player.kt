@@ -1,6 +1,7 @@
 package rommtv
 
 import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommException
 import com.swordfish.lemuroid.lib.romm.RommPlaySession
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSave
@@ -39,8 +40,12 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         val own = own(console)
         own?.ensure(rom, onStep) ?: retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
+        if (console.core == DsSystem.CORE) runCatching { DsSystem.fetch(client, rom.platformId, retroArch.system) }.onFailure { Timber.w(it, "Couldn't get the DS system files") }
         val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
         own?.extras(rom, game, onStep)
+        if (console.core == DsSystem.CORE && !DsSystem.complete(retroArch.system) && runCatching { DsSystem.isLocked(game) }.getOrDefault(false)) {
+            throw RommException("This DS file is encrypted. Either use a decrypted copy, or add your DS's bios7.bin, bios9.bin and firmware.bin to the Nintendo DS firmware in RomM")
+        }
 
         onStep("Checking your save", 0, 0)
         val save = sync.saveFile(rom.id, console, game)

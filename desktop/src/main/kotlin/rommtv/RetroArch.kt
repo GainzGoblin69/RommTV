@@ -82,6 +82,10 @@ class RetroArch {
         val wanted = linkedMapOf<String, String>()
         console.sharpness?.let { (key, value) -> wanted[key] = value(Sharpness.presets(console).first { it.id == SwitchGames.preset(romId) }.scale) }
         console.screens?.let { (key, values) -> wanted[key] = values[Screens.choices.indexOfFirst { it.first == Screens.of(romId) }] }
+        if (console.core == DsSystem.CORE) {
+            wanted["melonds_sysfile_mode"] = if (DsSystem.complete(system)) "native" else "builtin"
+            if (DsSystem.complete(system)) wanted["melonds_firmware_nds_path"] = DsSystem.FIRMWARE
+        }
         if (wanted.isEmpty()) return
         val file = File(root, "app/config/${console.coreName}/${console.coreName}.opt").apply { parentFile.mkdirs() }
         val others = if (file.exists()) file.readLines().filter { line -> line.isNotBlank() && line.substringBefore('=').trim() !in wanted } else emptyList()

@@ -228,6 +228,16 @@ class RoundTripTest {
             server.addSave(ByteArray(server.saves.last().bytes.size).also { it[0] = 0x29 }, "melonds")
             play()
             assertEquals(0x2A, server.saves.last().bytes[0].toInt(), "Carried on from the phone's save")
+            // A game that's still encrypted says so, and plays once RomM has the console's own files
+            val game = File(Dirs.games, "7/Counter.nds")
+            val open = game.readBytes()
+            assertFalse(rommtv.DsSystem.isLocked(game))
+            game.writeBytes(open.copyOf().also { it[0x8000] = 1 })
+            assertTrue("encrypted" in runCatching { play() }.exceptionOrNull()?.message.orEmpty())
+            game.writeBytes(open)
+            server.firmware["arm7.bin"] = ByteArray(16_384)
+            server.firmware["arm9.bin"] = ByteArray(4_096)
+            assertFalse(rommtv.DsSystem.complete(File(Dirs.retroArch, "system")), "All or nothing")
             assertTrue("melonds_screen_layout1 = \"left-right\"" in options("melonDS DS"))
         }
         start("psp", "Counter.pbp", resource("counter.pbp"), "d3d11").let { (server, _, play) ->
