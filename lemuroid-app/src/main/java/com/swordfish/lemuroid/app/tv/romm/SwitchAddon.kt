@@ -370,6 +370,38 @@ object SwitchAddon {
         call(context, "applyFrames", choice)
     }
 
+    // ---- the emulator's log, for the owner to send when a game won't work
+
+    const val LOG = "switch-log.txt"
+
+    internal fun logFile(context: Context) = File(context.cacheDir, LOG)
+
+    /** Something to share the log with, readable only by the app that's picked. Blocking. */
+    fun shareLog(
+        context: Context,
+        game: Game,
+    ): Intent {
+        call(context, "log")
+        val file = logFile(context)
+        val about =
+            "${game.title}\nRomM TV ${com.swordfish.lemuroid.BuildConfig.VERSION_NAME}, ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}\n" +
+                "Update used: ${usesUpdate(context, game)} ${version(context, game)}\n" +
+                RommSync.romId(game)?.let { id ->
+                    val files = RommGameFiles(context)
+                    listOf(RommExtras.UPDATE, RommExtras.DLC).flatMap { kind -> files.extras(id, kind).map { "$kind: ${it.name} (${it.length()} bytes)\n" } }.joinToString("")
+                }.orEmpty() + "\n"
+        val input = context.contentResolver.openInputStream(Uri.withAppendedPath(BRIDGE, "log.txt")) ?: error("The add-on gave no log")
+        file.outputStream().use { out ->
+            out.write(about.toByteArray())
+            input.use { it.copyTo(out) }
+        }
+        val uri = Uri.Builder().scheme("content").authority(context.packageName + ".games").appendPath("log").appendPath(LOG).build()
+        val send =
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply { clipData = android.content.ClipData.newRawUri(LOG, uri) }
+        return Intent.createChooser(send, "Send the log")
+    }
+
     // ---- updates and DLC, from the game's own folder in RomM
 
     fun usesUpdate(
@@ -589,6 +621,7 @@ object SwitchAddon {
 class SwitchGameProvider : ContentProvider() {
     private fun file(uri: Uri): File {
         val parts = uri.pathSegments
+        if (parts == listOf("log", SwitchAddon.LOG)) return SwitchAddon.logFile(context!!).takeIf { it.exists() } ?: throw FileNotFoundException()
         val romId = parts.firstOrNull()?.toIntOrNull() ?: throw FileNotFoundException()
         if (parts.size == 4 && parts[1] == "extras" && (parts[2] == RommExtras.UPDATE || parts[2] == RommExtras.DLC)) {
             return RommGameFiles(context!!).extras(romId, parts[2]).firstOrNull { it.name == parts[3] } ?: throw FileNotFoundException()
@@ -632,7 +665,7 @@ class SwitchGameProvider : ContentProvider() {
         }
     }
 
-    override fun getType(uri: Uri) = "application/octet-stream"
+    override fun getType(uri: Uri) = if (uri.lastPathSegment == SwitchAddon.LOG) "text/plain" else "application/octet-stream"
 
     override fun insert(
         uri: Uri,

@@ -313,7 +313,21 @@ class GameDetailActivity : ComponentActivity() {
                 }
             }
             .setNegativeButton("Close", null)
+            .setNeutralButton("Send log") { _, _ -> sendLog() }
             .show()
+    }
+
+    /** The emulator's log of the last game, to whichever app is picked. */
+    private fun sendLog() {
+        val current = game ?: return
+        lifecycleScope.launch {
+            runCatching { withContext(Dispatchers.IO) { SwitchAddon.shareLog(applicationContext, current) } }
+                .onSuccess { runCatching { startActivity(it) }.onFailure { status = "There's no app here to send it with." } }
+                .onFailure {
+                    Timber.w(it, "Couldn't get the log")
+                    status = "Couldn't get the log: ${it.message}"
+                }
+        }
     }
 
     /** Low, Medium, High or Max for this game, with the graphics driver behind a button. */
