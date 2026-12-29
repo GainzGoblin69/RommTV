@@ -213,7 +213,7 @@ val there = "%~2\\" + path.replace('/', '\\')
     }
 
     /** A GameCube program that hands what the controller sends to an address that isn't there, so it ends up in Dolphin's log. */
-    private fun padProgram(): ByteArray {
+    private fun padProgram(wii: Boolean = false): ByteArray {
         val code =
             listOf(
                 0x3C60CC00, 0x3C800040, 0x60840300, 0x90836400L, 0x3C800007, 0x608401F8, 0x90836430L, 0x3C808000, 0x90836438L, 0x38C00000,
@@ -221,8 +221,31 @@ val there = "%~2\\" + path.replace('/', '\\')
             ).map { it.toLong().toInt() }
         val dol = java.nio.ByteBuffer.allocate(0x200)
         dol.putInt(0x00, 0x100).putInt(0x48, 0x80003100L.toInt()).putInt(0x90, 0x100).putInt(0xE0, 0x80003100L.toInt())
+        // An instruction only the Wii has, which never runs: how Dolphin tells which console a program is for
+        if (wii) dol.putInt(0x1F0, 0x7C13FBA6)
         code.forEachIndexed { i, op -> dol.putInt(0x100 + 4 * i, op) }
         return dol.array()
+    }
+
+    /** Only by hand, on a PC with a Wii Remote (or one made by Switch 2 Connect Slim): Dolphin finds it by itself. */
+    @Test
+    fun dolphinFindsWiiRemotes() {
+        assumeTrue(Dirs.isWindows && System.getenv("ROMM_REAL_REMOTE") != null)
+        Dirs.base = Files.createTempDirectory("romm remote").toFile()
+        val rom = RommRom(6, 1, "wii", "wii", "Remote", "remote.dol", 1_000L, null, null, emptyList())
+        val game = File(Dirs.temp, "remote.dol").apply { writeBytes(padProgram(wii = true)) }
+        val dolphin = DolphinGames()
+        DolphinGames.setWiiControls(6, DolphinGames.REAL)
+        dolphin.testSettings =
+            listOf(
+                listOf("Logger", "Options", "WriteToFile", "True"), listOf("Logger", "Options", "Verbosity", "3"), listOf("Logger", "Logs", "Wiimote", "True"),
+                listOf("Dolphin", "DSP", "Backend", "No Audio Output"),
+            )
+        dolphin.ensure(rom) { _, _, _ -> }
+        dolphin.run(rom, game) { p -> kotlin.concurrent.thread { Thread.sleep(20_000); dolphin.close(p) } }
+        val log = File(Dirs.base, "dolphin/User/Logs/dolphin.log").readText()
+        log.lines().take(40).forEach { println("  LOG $it") }
+        assertTrue("Connected real wiimote to slot 1" in log)
     }
 
     /** The real Dolphin: downloads it, opens a program, sees a made-up controller's buttons arrive, and closes it. */
