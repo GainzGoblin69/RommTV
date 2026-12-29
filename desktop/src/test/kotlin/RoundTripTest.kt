@@ -317,9 +317,9 @@ val there = "%~2\\" + path.replace('/', '\\')
             set SAVE=user\nand\user\save\0000000000000000\AB12\0100ABCD00010000
             if not "%ROMM_INFO%"=="" (
               echo keys=1> "%ROMM_INFO%"
-              if exist "%ROMM_UPDATE%\Good v1.2.0.nsp" echo update=1.2.0>> "%ROMM_INFO%"
-              if not exist "%ROMM_UPDATE%\Good v1.2.0.nsp" echo update=>> "%ROMM_INFO%"
-              if exist "%ROMM_DLC%\Pack.nsp" echo dlc=1>> "%ROMM_INFO%"
+              if exist "%ROMM_UPDATE%\Good v1.2.0.nsp" >>"%ROMM_INFO%" echo update=v1.2.0
+              if not exist "%ROMM_UPDATE%\Good v1.2.0.nsp" >>"%ROMM_INFO%" echo update=
+              if exist "%ROMM_DLC%\Pack.nsp" >>"%ROMM_INFO%" echo dlc=1
               echo id=0100ABCD00010000>> "%ROMM_INFO%"
               echo save=/user/save/0000000000000000/AB12/0100ABCD00010000>> "%ROMM_INFO%"
               exit 0

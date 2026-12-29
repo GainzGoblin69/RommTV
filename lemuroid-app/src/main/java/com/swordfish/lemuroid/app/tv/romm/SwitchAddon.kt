@@ -428,7 +428,7 @@ object SwitchAddon {
                     putString("programId", programId(context, game))
                 },
             )
-        val update = said.getString("update").orEmpty()
+        val update = said.getString("update").orEmpty().removePrefix("v")
         if (update.isNotBlank()) prefs(context).edit().putString("version:" + game.fileUri, update).apply()
         val unread =
             listOfNotNull(

@@ -112,7 +112,7 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         }
         onStep("Checking its update and DLC", 0, 0)
         val said = runCatching { answers(game, env) }.onFailure { Timber.w(it, "Couldn't check updates and DLC") }.getOrNull() ?: return
-        val update = said["update"] ?: return // an older add-on, which doesn't know about them
+        val update = said["update"]?.removePrefix("v") ?: return // an older add-on, which doesn't know about them
         val dlc = said["dlc"]?.toIntOrNull() ?: 0
         if (update.isNotBlank()) Settings.setText("version:${rom.id}", update)
         Timber.i("Update '$update', $dlc DLC")
