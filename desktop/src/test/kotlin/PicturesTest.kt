@@ -24,6 +24,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
+import rommtv.GameFiles
 import rommtv.Gamepad
 import rommtv.LastSpot
 import rommtv.ui.App
@@ -74,6 +75,33 @@ class PicturesTest {
             val colored = dots.count { maxOf(it.red, it.green, it.blue) > 60 }
             assertTrue(dots.isNotEmpty() && colored * 50 > dots.size, "$name is drawn black: $colored of ${dots.size}")
         }
+    }
+
+    /** A game removed from RomM can still be found, by name, and deleted. */
+    @Test
+    fun findsGamesRemovedFromRomm() {
+        Dirs.base = java.nio.file.Files.createTempDirectory("romm leftovers").toFile()
+        val session = RommSession().apply { signIn("http://127.0.0.1:9", "x", "pc") }
+        val state = AppState(CoroutineScope(Dispatchers.Default), session)
+        fun rom(id: Int) = RommRom(id, 1, "switch", "switch", "Game $id", "$id.nsp", 1_000L, null, null, emptyList())
+        for (id in 1..3) {
+            File(Dirs.games, "$id").mkdirs()
+            File(Dirs.games, "$id/file$id.nsp").writeText("x".repeat(100 * id))
+            if (id != 3) File(Dirs.games, "$id/.ready").writeText("file$id.nsp")
+        }
+        kotlinx.coroutines.runBlocking {
+            state.findInstalled()
+            assertTrue(state.leftovers.isEmpty(), "Before the library is here nothing counts as gone")
+            state.show(listOf(rom(1), rom(2)))
+            state.findInstalled()
+            assertTrue(state.leftovers.map { it.name } == listOf("file3"), "A download without a title: ${state.leftovers}")
+            state.show(listOf(rom(1)))
+            state.findInstalled()
+            assertTrue(state.leftovers.map { it.romId to it.name }.toSet() == setOf(2 to "Game 2", 3 to "file3"), "${state.leftovers}")
+            state.remove(state.leftovers.first { it.romId == 2 })
+            repeat(50) { if (state.leftovers.size != 1) Thread.sleep(50) }
+        }
+        assertTrue(!File(Dirs.games, "2").exists() && File(Dirs.games, "1/file1.nsp").exists() && state.leftovers.size == 1)
     }
 
     /** With nothing but a controller's buttons (which arrive as keys, see Gamepad): every tab can be used, and left again. */
@@ -221,6 +249,10 @@ class PicturesTest {
         picture("3-platforms") { tab = Tab.PLATFORMS }
         picture("4-console") { console = Consoles.all[4] }
         picture("5-installed") { tab = Tab.INSTALLED }
+        picture("5a-leftovers") {
+            tab = Tab.INSTALLED
+            leftovers = listOf(GameFiles.Leftover(900, "Test Game 900", 15_700_000_000), GameFiles.Leftover(901, "abc-test", 2_300_000_000))
+        }
         picture("6-settings") { tab = Tab.SETTINGS }
         picture("7-search") {
             tab = Tab.SEARCH

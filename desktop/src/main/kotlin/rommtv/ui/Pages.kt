@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -266,7 +267,22 @@ fun InstalledPage(state: AppState) {
                 fontSize = 15.sp,
             )
         }
-        Games(state, games, "Nothing downloaded yet. Games download the first time you play them.")
+        if (state.leftovers.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = 40.dp, vertical = 8.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Text("Not in RomM anymore", color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("These games were removed from RomM but still take up space on this PC. Your saves are kept when you delete one.", color = Look.Quiet, fontSize = 14.sp)
+                for (item in state.leftovers) {
+                    androidx.compose.runtime.key(item.romId) {
+                        var sure by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                            Text("${item.name}  ·  ${size(item.size)}", Modifier.weight(1f), color = Look.Words, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Pill(if (sure) "Press again to delete" else "Delete", color = if (sure) Look.Danger else Look.Raised) { if (sure) state.remove(item) else sure = true }
+                        }
+                    }
+                }
+            }
+        }
+        Games(state, games, if (state.leftovers.isEmpty()) "Nothing downloaded yet. Games download the first time you play them." else "")
     }
 }
 

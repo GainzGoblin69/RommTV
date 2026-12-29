@@ -75,6 +75,7 @@ import com.swordfish.lemuroid.app.tv.settings.TVSettingsActivity
 import com.swordfish.lemuroid.app.utils.games.GameUtils
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.romm.LeftoverGameFiles
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
 import dagger.android.support.AndroidSupportInjection
 import com.swordfish.lemuroid.app.tv.romm.BackdropShots
@@ -133,6 +134,9 @@ class BigPictureFragment : Fragment() {
     private var libraryRecentFirst by mutableStateOf(false)
 
     private var installed by mutableStateOf<List<InstalledGame>>(emptyList())
+
+    /** Downloaded games that were removed from RomM since. They can only be deleted. */
+    private var leftovers by mutableStateOf<List<LeftoverGameFiles>>(emptyList())
     private var storage by mutableStateOf<List<StorageSummary>>(emptyList())
     private var usbConnected by mutableStateOf(false)
     private var installedSort by mutableStateOf(InstalledSort.SIZE)
@@ -1027,7 +1031,7 @@ class BigPictureFragment : Fragment() {
                     refreshInstalled()
                 }
             }
-            if (installed.isEmpty()) {
+            if (installed.isEmpty() && leftovers.isEmpty()) {
                 Text("No games are downloaded yet. A game downloads the first time you play it.", color = Quiet, fontSize = 15.sp)
             }
             installed.chunked(7).forEach { rowItems ->
@@ -1043,6 +1047,30 @@ class BigPictureFragment : Fragment() {
                         }
                     }
                     repeat(7 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            if (leftovers.isNotEmpty()) {
+                Text("Not in RomM anymore", color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("These games were removed from RomM but still take up space here. Pick one to delete it.", color = Quiet, fontSize = 13.sp)
+                leftovers.chunked(3).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowItems.forEach { item ->
+                            FocusBox(Modifier.weight(1f).height(84.dp), onClick = { confirmRemoveLeftover(item) }) {
+                                Column(
+                                    Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(item.name, color = TextColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        formatBytes(item.sizeBytes) + if (item.isUsb) " · USB" else " · ${com.swordfish.lemuroid.lib.romm.Device.word}",
+                                        color = Quiet,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -1068,6 +1096,7 @@ class BigPictureFragment : Fragment() {
         val sort = installedSort
         viewLifecycleOwner.lifecycleScope.launch {
             val files = RommGameFiles(context)
+            var gone = emptyList<LeftoverGameFiles>()
             val (games, summaries, usb) =
                 withContext(Dispatchers.IO) {
                     val games =
@@ -1078,6 +1107,8 @@ class BigPictureFragment : Fragment() {
                                 } ?: return@mapNotNull null
                             retrogradeDb.gameDao().selectById(gameId)?.let { InstalledGame(it, entry.romId, entry.sizeBytes, entry.isUsb) }
                         }
+                    games.forEach { files.rememberTitle(it.romId, it.game.title) }
+                    gone = files.leftovers(games.map { it.romId }.toSet() + knownIds()).sortedByDescending { it.sizeBytes }
                     val sorted =
                         when (sort) {
                             InstalledSort.SIZE -> games.sortedByDescending { it.sizeBytes }
@@ -1088,15 +1119,53 @@ class BigPictureFragment : Fragment() {
                         files.storages().map { s ->
                             val (free, total) = files.space(s)
                             val onIt = games.filter { it.isUsb == s.isUsb }
-                            StorageSummary(s.isUsb, free, total, onIt.sumOf { it.sizeBytes }, onIt.size, s == target)
+                            val goneFromIt = gone.filter { it.isUsb == s.isUsb }
+                            StorageSummary(
+                                s.isUsb,
+                                free,
+                                total,
+                                onIt.sumOf { it.sizeBytes } + goneFromIt.sumOf { it.sizeBytes },
+                                onIt.size + goneFromIt.size,
+                                s == target,
+                            )
                         }
                     Triple(sorted, summaries, files.usbStorage != null)
                 }
             installed = games
+            leftovers = gone
             storage = summaries
             usbConnected = usb
             installedIds = games.map { it.romId }.toSet()
         }
+    }
+
+    /** The RomM ids of every game in the library. */
+    private fun knownIds(): Set<Int> =
+        retrogradeDb.query("SELECT fileUri FROM games WHERE fileUri LIKE 'romm://rom/%'", null).use { rows ->
+            val ids = mutableSetOf<Int>()
+            while (rows.moveToNext()) {
+                rows.getString(0).removePrefix("romm://rom/").substringBefore('?').toIntOrNull()?.let { ids += it }
+            }
+            ids
+        }
+
+    private fun confirmRemoveLeftover(item: LeftoverGameFiles) {
+        val context = requireContext()
+        val files = RommGameFiles(context.applicationContext)
+        AlertDialog.Builder(context)
+            .setTitle("Delete ${item.name}?")
+            .setMessage(
+                "It takes ${formatBytes(item.sizeBytes)} on the ${if (item.isUsb) "USB drive" else com.swordfish.lemuroid.lib.romm.Device.word}. " +
+                    "It isn't in your RomM library anymore, so you can't download this copy again. Your saves are kept.",
+            )
+            .setPositiveButton("Delete") { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { files.remove(item.romId) }
+                    refreshInstalled()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Where new downloads go. The USB drive can only be chosen while one is plugged in. */

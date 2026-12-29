@@ -44,6 +44,9 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     var roms by mutableStateOf(emptyList<RommRom>())
     var lists by mutableStateOf(Activity.Lists(emptyList(), emptyList(), emptyList()))
     var installed by mutableStateOf(emptySet<Int>())
+
+    /** Downloaded games that were removed from RomM since. They can only be deleted. */
+    var leftovers by mutableStateOf(emptyList<GameFiles.Leftover>())
     var note by mutableStateOf("")
     var open by mutableStateOf<RommRom?>(null)
 
@@ -126,6 +129,14 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     suspend fun findInstalled() {
         val ids = Dirs.games.list().orEmpty().mapNotNull { it.toIntOrNull() }
         installed = withContext(Dispatchers.IO) { ids.filter { files.isInstalled(it) }.toSet() }
+        val library = roms
+        // Before the library is here, every game would look like it's gone from it
+        if (library.isEmpty()) return
+        leftovers =
+            withContext(Dispatchers.IO) {
+                library.filter { it.id in installed }.forEach { files.rememberTitle(it) }
+                files.leftovers(library.map { it.id }.toSet())
+            }
     }
 
     suspend fun refresh() {
@@ -136,6 +147,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         }.onSuccess {
             show(it)
             note = ""
+            findInstalled()
         }.onFailure {
             Timber.w(it, "Couldn't refresh the library")
             note = "Couldn't reach RomM: ${it.message}"
@@ -211,6 +223,13 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     fun remove(rom: RommRom) {
         scope.launch {
             withContext(Dispatchers.IO) { files.remove(rom.id) }
+            findInstalled()
+        }
+    }
+
+    fun remove(leftover: GameFiles.Leftover) {
+        scope.launch {
+            withContext(Dispatchers.IO) { files.remove(leftover.romId) }
             findInstalled()
         }
     }

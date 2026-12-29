@@ -20,6 +20,9 @@ data class GameStorage(val root: File, val isUsb: Boolean) {
 /** A game downloaded to the TV or the USB drive. */
 data class InstalledGameFiles(val romId: Int, val sizeBytes: Long, val isUsb: Boolean)
 
+/** Files of a game that isn't in the RomM library anymore, so nothing else in the app shows it. */
+data class LeftoverGameFiles(val romId: Int, val name: String, val sizeBytes: Long, val isUsb: Boolean)
+
 /**
  * Downloads a game from RomM the first time it is played, and keeps it as a cache on the TV or on a USB drive.
  * New downloads go where Settings says; games already on either one keep working.
@@ -295,7 +298,7 @@ class RommGameFiles(context: Context) {
         val playable = playableExtensions(systemId)
         val files =
             dir.listFiles()?.filter {
-                it.isFile && !it.name.endsWith(".part") && it.name != READY_MARKER &&
+                it.isFile && !it.name.endsWith(".part") && it.name != READY_MARKER && it.name != TITLE_FILE &&
                     !isExtra(it.extension, playable)
             } ?: return null
         for (ext in PRIMARY_ORDER) {
@@ -365,6 +368,29 @@ class RommGameFiles(context: Context) {
                     }
                 } ?: emptyList()
         }.distinctBy { it.romId }
+
+    /** Games (also half-downloaded ones) that take up space here but aren't in the library: they were removed from RomM. */
+    fun leftovers(known: Set<Int>): List<LeftoverGameFiles> =
+        storages().flatMap { storage ->
+            storage.root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { dir ->
+                val romId = dir.name.toIntOrNull()?.takeIf { it !in known && !running.containsKey(it) } ?: return@mapNotNull null
+                val files = dir.walkTopDown().filter { it.isFile }.toList()
+                val size = files.sumOf { it.length() }.takeIf { it > 0 } ?: return@mapNotNull null
+                val name =
+                    runCatching { File(dir, TITLE_FILE).readText().trim() }.getOrNull()?.ifBlank { null }
+                        ?: files.maxByOrNull { it.length() }!!.name.removeSuffix(".part").substringBeforeLast('.')
+                LeftoverGameFiles(romId, name, size, storage.isUsb)
+            }
+        }
+
+    /** Keeps a downloaded game's title with its files, to show it by name if it's removed from RomM later. */
+    fun rememberTitle(
+        romId: Int,
+        title: String,
+    ) {
+        val file = File(findReady(romId) ?: return, TITLE_FILE)
+        runCatching { if (!file.exists() || file.readText() != title) file.writeText(title) }
+    }
 
     /** Free and total bytes on one storage. */
     fun space(storage: GameStorage): Pair<Long, Long> =
@@ -443,6 +469,7 @@ class RommGameFiles(context: Context) {
         }
 
         private const val READY_MARKER = ".ready"
+        private const val TITLE_FILE = ".title"
         private val PRIMARY_ORDER = listOf("m3u", "cue", "chd", "pbp", "gdi", "ccd", "iso", "cso")
 
         /** Files stored alongside a game that are never the game itself. */

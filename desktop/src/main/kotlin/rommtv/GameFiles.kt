@@ -22,6 +22,26 @@ class GameFiles(private val client: RommClient) {
         dir(romId).deleteRecursively()
     }
 
+    /** A game's files whose entry was removed from RomM, so nothing else in the app shows it. */
+    data class Leftover(val romId: Int, val name: String, val size: Long)
+
+    fun leftovers(known: Set<Int>): List<Leftover> =
+        Dirs.games.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { dir ->
+            val id = dir.name.toIntOrNull()?.takeIf { it !in known } ?: return@mapNotNull null
+            val files = dir.walkTopDown().filter { it.isFile }.toList()
+            val size = files.sumOf { it.length() }.takeIf { it > 0 } ?: return@mapNotNull null
+            val name =
+                runCatching { File(dir, TITLE).readText().trim() }.getOrNull()?.ifBlank { null }
+                    ?: files.maxByOrNull { it.length() }!!.name.removeSuffix(".part").substringBeforeLast('.')
+            Leftover(id, name, size)
+        }.sortedByDescending { it.size }
+
+    /** Keeps a downloaded game's title with its files, to show it by name if it's removed from RomM later. */
+    fun rememberTitle(rom: RommRom) {
+        val file = File(dir(rom.id), TITLE)
+        runCatching { if (isInstalled(rom.id) && (!file.exists() || file.readText() != rom.title)) file.writeText(rom.title) }
+    }
+
     fun prepare(rom: RommRom, console: Console, onProgress: (Long, Long) -> Unit): File {
         primary(rom.id)?.let { return it }
         val dir = dir(rom.id).apply { mkdirs() }
@@ -86,6 +106,7 @@ class GameFiles(private val client: RommClient) {
 
     private companion object {
         const val READY = ".ready"
+        const val TITLE = ".title"
         val ARCHIVES = setOf("zip", "7z")
     }
 }
