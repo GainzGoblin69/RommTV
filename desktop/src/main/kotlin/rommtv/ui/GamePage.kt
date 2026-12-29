@@ -57,6 +57,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import rommtv.Activity
 import rommtv.DolphinGames
+import rommtv.Screens
+import rommtv.Sharpness
 import rommtv.SwitchGames
 import java.text.DateFormat
 import java.util.Calendar
@@ -74,6 +76,7 @@ fun GamePage(
     startFrames: Boolean = false,
     startControls: Boolean = false,
     startVersions: Boolean = false,
+    startScreens: Boolean = false,
 ) {
     val play = remember { FocusRequester() }
     var detail by remember(rom.id) { mutableStateOf(preview?.first) }
@@ -84,13 +87,15 @@ fun GamePage(
     val console = consoleOf(rom)
     var graphics by remember(rom.id) { mutableStateOf(startGraphics) }
     var preset by remember(rom.id) { mutableStateOf(SwitchGames.preset(rom.id)) }
+    var arranging by remember(rom.id) { mutableStateOf(startScreens) }
+    var screens by remember(rom.id) { mutableStateOf(Screens.of(rom.id)) }
     var framing by remember(rom.id) { mutableStateOf(startFrames) }
     var frames by remember(rom.id) { mutableStateOf(SwitchGames.frames(rom.id)) }
     var holding by remember(rom.id) { mutableStateOf(startControls) }
     var controls by remember(rom.id) { mutableStateOf(DolphinGames.wiiControls(rom.id)) }
     var versions by remember(rom.id) { mutableStateOf(startVersions) }
     var updated by remember(rom.id, busy) { mutableStateOf(SwitchGames.usesUpdate(rom.id)) }
-    val overlay = picking || graphics || framing || holding || versions || picture != null
+    val overlay = picking || graphics || framing || arranging || holding || versions || picture != null
     LaunchedEffect(rom.id, overlay, busy, state.backInFront) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
@@ -120,6 +125,7 @@ fun GamePage(
                     picking = false
                     graphics = false
                     framing = false
+                    arranging = false
                     holding = false
                     versions = false
                     picture = null
@@ -162,8 +168,9 @@ fun GamePage(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
                         Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
-                        if (console?.addon == true) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
+                        if (console?.addon == true || console?.sharpness != null) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
                         if (console?.isWii == true) Pill("Controls: ${DolphinGames.wiiControlsName(controls)}") { if (state.busyWith == null) holding = true }
+                        if (console?.screens != null) Pill("Screens: ${Screens.name(screens)}") { if (state.busyWith == null) arranging = true }
                         if (console?.isSwitch == true) Pill("Extra frames: ${SwitchGames.framesName(frames)}") { if (state.busyWith == null) framing = true }
                         if (extras.isNotEmpty()) {
                             val version = if (!hasUpdate) null else if (!updated) "Original version" else if (newest.isBlank()) "Newest version" else "Version $newest"
@@ -185,6 +192,9 @@ fun GamePage(
                         val result = state.results[rom.id].orEmpty()
                         if (result.isNotBlank()) Text(result, color = Look.Lime, fontSize = 16.sp, lineHeight = 22.sp)
                         Text("To quit a game: Esc, or ${if (console?.addon == true) "hold " else ""}Start + Select on a controller${if (console?.addon == true) " (+ and − on Joy-Cons)" else ""}. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
+                        if (console?.screens != null) {
+                            Text("Touch screen: click with the mouse, or point with the right stick and " + (if (console.core == "citra") "press it" else "pull the right trigger") + " to tap.", color = Look.Quiet, fontSize = 14.sp)
+                        }
                     }
                 }
             }
@@ -234,11 +244,18 @@ fun GamePage(
         }
         if (graphics) {
             val choices =
-                if (console?.isSwitch == true) SwitchGames.presets().map { Triple(it.id, it.name, "${it.lines}p, ${it.about}") } else DolphinGames.presets().map { Triple(it.id, it.name, it.about) }
+                if (console?.isSwitch == true) SwitchGames.presets().map { Triple(it.id, it.name, "${it.lines}p, ${it.about}") } else if (console?.sharpness != null) Sharpness.presets(console).map { Triple(it.id, it.name, it.about) } else DolphinGames.presets().map { Triple(it.id, it.name, it.about) }
             Picker("Graphics", choices, "For this game only. If it runs slowly, pick a lower one.", preset, { graphics = false }) {
                 SwitchGames.setPreset(rom.id, it)
                 preset = it
                 graphics = false
+            }
+        }
+        if (arranging) {
+            Picker("Screens", Screens.choices, "For this game only.", screens, { arranging = false }) {
+                Screens.set(rom.id, it)
+                screens = it
+                arranging = false
             }
         }
         if (framing) {

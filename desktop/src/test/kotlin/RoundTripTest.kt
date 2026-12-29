@@ -165,6 +165,116 @@ class RoundTripTest {
         }
     }
 
+    private fun resource(name: String) = RoundTripTest::class.java.getResource("/$name")!!.readBytes()
+
+    /** OpenGL without a graphics card, for the emulators that need it. */
+    private fun softwareGraphics(app: File) {
+        val release = RommClient.http.newCall(okhttp3.Request.Builder().url("https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest").build()).execute().use { it.body!!.string() }
+        val url = Regex("https://[^\"]+release-msvc\\.7z").find(release)!!.value
+        val archive = File(Dirs.temp, "mesa.7z")
+        client(url, archive)
+        val folder = File(Dirs.temp, "mesa")
+        rommtv.Archives.extract(archive, folder)
+        File(folder, "x64").listFiles()!!.filter { it.name in listOf("opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") }.forEach { it.copyTo(File(app, it.name), overwrite = true) }
+    }
+
+    private fun client(url: String, dest: File) =
+        RommClient.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> dest.outputStream().use { r.body!!.byteStream().copyTo(it) } }
+
+    /**
+     * DS, PSP and 3DS in their real emulators. The DS and PSP games are tiny programs that add one to their save each
+     * time they start; the 3DS one only waits, and its save is followed through the folder the emulator uses.
+     */
+    @Test
+    fun handheldSavesFollowYou() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm hand é").toFile()
+
+        fun start(slug: String, name: String, bytes: ByteArray, video: String): Triple<FakeRomm, Player, () -> String> {
+            File(Dirs.saves, "7").deleteRecursively()
+            File(Dirs.games, "7").deleteRecursively()
+            val server = FakeRomm(bytes, slug, name)
+            val session = RommSession().apply { signIn(server.url, "secret", "pc-1") }
+            val client = RommClient(session)
+            val retroArch =
+                RetroArch().apply {
+                    testConfig = "video_driver = \"$video\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\nvideo_vsync = \"false\"\n"
+                    testArgs = listOf("--max-frames=400")
+                    testSeconds = 90
+                    testEnv = mapOf("GALLIUM_DRIVER" to "llvmpipe")
+                }
+            val player = Player(client, GameFiles(client), retroArch, Sync(session, client))
+            val rom = Library(client).refresh { _, _ -> }.single()
+            val play = { player.play(rom, Consoles.find(slug, slug)!!, { text, d, t -> if (d == t || t == 0L) println("  $text") }, { error("No choice expected") }).also { println("-> $it") } }
+            return Triple(server, player, play)
+        }
+
+        fun latest(server: FakeRomm): Map<String, ByteArray> {
+            val file = File(Dirs.temp, "check.zip").apply { writeBytes(server.saves.last().bytes) }
+            return java.util.zip.ZipFile(file).use { z -> z.entries().asSequence().associate { it.name to z.getInputStream(it).readBytes() } }
+        }
+
+        fun log() = File(Dirs.retroArch, "last-run.txt").readLines().filter { "ERROR" in it || "WARN" in it || "SAVE_DIR" in it }.take(30).forEach { println("  LOG $it") }
+
+        fun options(core: String) = File(Dirs.retroArch, "app/config/$core/$core.opt").readLines()
+
+        start("nds", "Counter.nds", resource("counter.nds"), "gdi").let { (server, _, play) ->
+            rommtv.Screens.set(7, "side")
+            play()
+            log()
+            assertEquals(1, server.saves.size, "The DS save goes up")
+            assertEquals("melonds" to "autosave", server.saves.last().let { it.emulator to it.slot })
+            println("DS save: ${server.saves.last().bytes.size} bytes, first ${server.saves.last().bytes[0]}")
+            server.addSave(ByteArray(server.saves.last().bytes.size).also { it[0] = 0x29 }, "melonds")
+            play()
+            assertEquals(0x2A, server.saves.last().bytes[0].toInt(), "Carried on from the phone's save")
+            assertTrue("melonds_screen_layout1 = \"left-right\"" in options("melonDS DS"))
+        }
+        start("psp", "Counter.pbp", resource("counter.pbp"), "d3d11").let { (server, _, play) ->
+            File(Dirs.retroArch, "app/config/PPSSPP").mkdirs()
+            File(Dirs.retroArch, "app/config/PPSSPP/PPSSPP.opt").writeText("ppsspp_fast_memory = \"disabled\"\nppsspp_internal_resolution = \"480x272\"\n")
+            play()
+            log()
+            val name = "TEST00001DATA/DATA.BIN"
+            assertEquals(listOf(name to 1), latest(server).map { it.key to it.value[0].toInt() }, "Only the save goes up")
+            server.addSave(zip(name to byteArrayOf(0x29), "../../evil/x" to byteArrayOf(1)), "ppsspp")
+            play()
+            assertEquals(listOf(name to 0x2A), latest(server).map { it.key to it.value[0].toInt() }, "Carried on from the phone's save")
+            assertEquals("ppsspp", server.saves.last().emulator)
+            assertTrue(listOf("ppsspp_fast_memory = \"disabled\"", "ppsspp_internal_resolution = \"960x544\"").all { it in options("PPSSPP") }, options("PPSSPP").joinToString().take(500))
+        }
+        softwareGraphics(File(Dirs.retroArch, "app"))
+        start("3ds", "Idle.3dsx", resource("idle.3dsx"), "gl").let { (server, player, play) ->
+            play()
+            log()
+            assertTrue(File(Dirs.saves, "7/Citra/sdmc").isDirectory, "The emulator uses the folder we read")
+            assertEquals(0, server.saves.size)
+            val name = "title/00040000/00abcd00/data/00000001/main"
+            server.addSave(zip(name to "phone".toByteArray(), "title/00040000/00abcd00/content/00000000.app" to "no".toByteArray()), "citra")
+            println(play())
+            val save = File(Dirs.saves, "7/Citra/sdmc/Nintendo 3DS/${"0".repeat(32)}/${"0".repeat(32)}/$name")
+            assertEquals("phone", save.readText())
+            assertFalse(File(save.path.replace("data${File.separator}00000001${File.separator}main", "content")).exists(), "Only saves are put in place")
+            save.writeText("pc")
+            assertTrue("synced" in play())
+            assertEquals("pc", String(latest(server).getValue(name)))
+            assertTrue("citra_resolution_factor = \"2x\"" in options("Citra"))
+        }
+    }
+
+    @Test
+    fun knowsLocked3dsGames() {
+        val file = File.createTempFile("game", ".3ds")
+        fun game(crypto: Int) = ByteArray(0x8000).also { "NCSD".toByteArray().copyInto(it, 0x100); it[0x120] = 0x20; "NCCH".toByteArray().copyInto(it, 0x4100); it[0x418F] = crypto.toByte() }
+        file.writeBytes(game(0))
+        assertTrue(rommtv.FolderGames.isLocked(file))
+        file.writeBytes(game(4))
+        assertFalse(rommtv.FolderGames.isLocked(file))
+        val psp = Consoles.find("psp", "psp")!!
+        assertEquals(listOf(1, 2, 4, 6), rommtv.Sharpness.presets(psp, 1080).map { it.scale })
+        assertEquals(listOf(1, 2, 3, 4), rommtv.Sharpness.presets(Consoles.find("3ds", "3ds")!!, 1080).map { it.scale })
+    }
+
     /** GameCube and Wii saves with a stand-in for Dolphin that adds to the game's save each time, and another game's save that's nobody's business. */
     @Test
     fun dolphinSavesFollowYou() {

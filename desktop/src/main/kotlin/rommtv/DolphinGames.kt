@@ -13,9 +13,6 @@ import timber.log.Timber
 import java.awt.GraphicsEnvironment
 import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 
 /**
@@ -101,44 +98,12 @@ class DolphinGames : OwnProgram {
         return files.associateBy { it.relativeTo(root).invariantSeparatorsPath }.toSortedMap()
     }
 
-    private fun contents(files: Map<String, File>) = files.mapValues { (_, f) -> java.util.zip.CRC32().apply { update(f.readBytes()) }.value }
-
-    override fun pack(rom: RommRom, game: File, bundle: File) {
-        val files = saves(rom, code(game))
-        if (files.isEmpty()) {
-            bundle.delete()
-            return
-        }
-        // Left alone when nothing changed, so the same save stays the same file everywhere
-        if (bundle.exists() && runCatching { RommDisc.contents(bundle) }.getOrNull() == contents(files)) return
-        val temp = File(bundle.path + ".tmp").apply { parentFile.mkdirs() }
-        ZipOutputStream(temp.outputStream().buffered()).use { zip ->
-            for ((name, file) in files) {
-                zip.putNextEntry(ZipEntry(name).apply { time = ZIP_TIME })
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
-        }
-        temp.copyTo(bundle, overwrite = true)
-        temp.delete()
-        bundle.setLastModified(files.values.maxOf { it.lastModified() })
-    }
+    override fun pack(rom: RommRom, game: File, bundle: File) = FolderPack.pack(saves(rom, code(game)), bundle)
 
     override fun unpack(rom: RommRom, game: File, bundle: File) {
         if (bundle.length() == 0L) return
         val code = code(game)
-        val mine = saves(rom, code)
-        val allowed = if (isWii(rom)) WII_SAVE else CARD_SAVE
-        val incoming = RommDisc.contents(bundle).filterKeys { allowed.matches(it) && ".." !in it }
-        if (incoming.isEmpty()) throw RommException("The save from RomM isn't one for this game")
-        if (incoming == contents(mine)) return
-        val root = saveRoot(rom)
-        // Read completely first: a broken file must never touch the save that's there
-        val fresh = ZipFile(bundle).use { z -> incoming.keys.associateWith { z.getInputStream(z.getEntry(it)).readBytes() } }
-        val backup = File(root.parentFile.parentFile, "save-backups/$code").apply { deleteRecursively() }
-        mine.forEach { (name, file) -> file.copyTo(File(backup, name).apply { parentFile.mkdirs() }, overwrite = true) }
-        mine.values.forEach { it.delete() }
-        fresh.forEach { (name, bytes) -> File(root, name).apply { parentFile.mkdirs() }.writeBytes(bytes) }
+        FolderPack.unpack(bundle, saveRoot(rom), saves(rom, code), if (isWii(rom)) WII_SAVE else CARD_SAVE, File(root, "save-backups/$code"))
     }
 
     // ---- controllers
@@ -331,7 +296,6 @@ class DolphinGames : OwnProgram {
 
     companion object {
         const val VERSION = "2612"
-        private const val ZIP_TIME = 1_262_304_000_000L
         private val CARD_SAVE = Regex("^[A-Za-z]+/Card [AB]/[^/]+\\.gci$", RegexOption.IGNORE_CASE)
         private val WII_SAVE = Regex("^title/0001000[04]/[0-9a-f]{8}/data/.+")
         private val DISC = Regex("\\bdis[ck] ?\\d", RegexOption.IGNORE_CASE)

@@ -12,7 +12,15 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
     val switch = SwitchGames(client)
     val dolphin = DolphinGames()
 
-    private fun own(console: Console): OwnProgram? = if (!console.addon) null else if (console.isSwitch) switch else dolphin
+    private val folders = FolderGames(retroArch)
+
+    private fun own(console: Console): OwnProgram? =
+        when {
+            console.folder != null -> folders
+            !console.addon -> null
+            console.isSwitch -> switch
+            else -> dolphin
+        }
 
     /** Whether the last game got as far as opening its window. */
     var ran = false
@@ -72,7 +80,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
         Gamepad.playing = false
-        if (own != null) JoyCons.menus()
+        if (console.addon) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
         onStep("Sending your save to RomM", 0, 0)

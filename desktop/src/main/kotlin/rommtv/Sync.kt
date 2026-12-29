@@ -26,7 +26,7 @@ class Sync(private val session: RommSession, private val client: RommClient) {
     /** RetroArch names the save after the game's file. An add-on's save is packed into one file (see SwitchGames). */
     fun saveFile(romId: Int, console: Console, game: File) = File(saveDir(romId), game.nameWithoutExtension + "." + extension(console))
 
-    private fun extension(console: Console) = if (console.addon) "gcsave.zip" else "srm"
+    private fun extension(console: Console) = if (console.packed) "gcsave.zip" else "srm"
 
     private fun device(): String =
         session.deviceId ?: client.registerDevice(deviceName(), Version.name).also { session.saveDeviceId(it) }

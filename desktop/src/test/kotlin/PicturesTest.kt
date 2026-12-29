@@ -269,6 +269,10 @@ class PicturesTest {
         picture("9a-frames", page = { GamePage(it, switch, detail to history, startFrames = true) })
         val wii = RommRom(91, 1, "wii", "wii", "Test Wii game", "w.iso", 4_000_000_000L, null, null, emptyList())
         picture("9a-wii", page = { GamePage(it, wii, detail to history, startControls = true) })
+        val ds = RommRom(92, 1, "nds", "nds", "Test DS game", "d.nds", 64_000_000L, null, null, emptyList())
+        picture("9a-ds", page = { GamePage(it, ds, detail to history, startScreens = true) })
+        val threeDs = RommRom(93, 1, "3ds", "3ds", "Test 3DS game", "t.3ds", 1_800_000_000L, null, null, emptyList())
+        picture("9a-3ds", page = { GamePage(it, threeDs, detail to history, startGraphics = true) })
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }

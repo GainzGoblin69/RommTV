@@ -63,6 +63,29 @@ class RetroArch {
             unpacked.deleteRecursively()
             zip.delete()
         }
+        // The PSP emulator comes in two parts
+        if (console.core == "ppsspp" && !File(system, "PPSSPP/compat.ini").exists()) {
+            val zip = File(Dirs.temp, "PPSSPP.zip")
+            Web.fetch("$BUILDBOT/assets/system/PPSSPP.zip", zip, "RetroArch") { d, t -> onStep("Getting the PSP emulator's files", d, t) }
+            val unpacked = File(system, "PPSSPP.new")
+            Archives.extract(zip, unpacked)
+            val files = unpacked.walkTopDown().firstOrNull { it.name == "compat.ini" }?.parentFile ?: throw RommException("The PSP emulator's download was empty")
+            val dest = File(system, "PPSSPP").apply { deleteRecursively() }
+            if (!files.renameTo(dest)) throw RommException("Couldn't put the PSP emulator's files in place")
+            unpacked.deleteRecursively()
+            zip.delete()
+        }
+    }
+
+    /** This game's own choices, put in the core's settings. Everything else in there stays as you set it in RetroArch. */
+    private fun choices(console: Console, romId: Int) {
+        val wanted = linkedMapOf<String, String>()
+        console.sharpness?.let { (key, value) -> wanted[key] = value(Sharpness.presets(console).first { it.id == SwitchGames.preset(romId) }.scale) }
+        console.screens?.let { (key, values) -> wanted[key] = values[Screens.choices.indexOfFirst { it.first == Screens.of(romId) }] }
+        if (wanted.isEmpty()) return
+        val file = File(root, "app/config/${console.coreName}/${console.coreName}.opt").apply { parentFile.mkdirs() }
+        val others = if (file.exists()) file.readLines().filter { line -> line.isNotBlank() && line.substringBefore('=').trim() !in wanted } else emptyList()
+        file.writeText((others + wanted.map { (k, v) -> "$k = \"$v\"" }).joinToString("\n") + "\n")
     }
 
     private fun newest(): String =
@@ -85,6 +108,7 @@ class RetroArch {
     /** Runs the game and waits until you quit. [saveDir] is this game's own save folder. */
     fun run(console: Console, game: File, saveDir: File, whilePlaying: (Process) -> Unit = {}) {
         saveDir.mkdirs()
+        saveDir.name.toIntOrNull()?.let { choices(console, it) }
         val config = File(root, "retroarch.cfg")
         if (!config.exists()) config.writeText(DEFAULTS)
         val states = File(Dirs.base, "states/${saveDir.name}").apply { mkdirs() }
@@ -96,6 +120,8 @@ class RetroArch {
             savestate_directory = "${states.path}"
             system_directory = "${system.path}"
             libretro_directory = "${cores.path}"
+            rgui_config_directory = "${File(root, "app/config").path}"
+            global_core_options = "false"
             sort_savefiles_enable = "false"
             sort_savefiles_by_content_enable = "false"
             savefiles_in_content_dir = "false"
