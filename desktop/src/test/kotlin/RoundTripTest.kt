@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
+import rommtv.DolphinGames
 import rommtv.GameFiles
 import rommtv.Gamepad
 import rommtv.JoyCons
@@ -186,7 +187,8 @@ class RoundTripTest {
             val other = File(root, "User/" + path.replace("GTST", "GOTH").replace("47545354", "474f5448")).apply { parentFile.mkdirs() }
             other.writeText("GOTHer game's")
             val script = File(root, "stand-in.cmd")
-            script.writeText("@echo off\r\nmkdir \"${save.parentFile.name.let { "%~2\\" + path.substringBeforeLast('/').replace('/', '\\') }}\" 2>nul\r\n<nul set /p=GTST>> \"%~2\\${path.replace('/', '\\')}\"\r\n")
+val there = "%~2\\" + path.replace('/', '\\')
+            script.writeText("@echo off\r\nmkdir \"${there.substringBeforeLast('\\')}\" 2>nul\r\n<nul set /p=GTST>> \"$there\"\r\n")
             player.dolphin.command = { listOf("cmd", "/c", script.path) }
 
             fun play() = player.play(rom, console, { text, _, _ -> println("  $text") }, { error("No choice expected") }).also { println("-> $it") }

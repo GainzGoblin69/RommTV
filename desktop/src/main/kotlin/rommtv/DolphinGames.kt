@@ -286,7 +286,7 @@ class DolphinGames : OwnProgram {
             }, null)
         }.onFailure { Timber.w(it, "Couldn't close Dolphin's window") }
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
-            Timber.w("Dolphin didn't close by itself")
+            Timber.i("Dolphin didn't close by itself")
             process.destroyForcibly()
         }
     }
