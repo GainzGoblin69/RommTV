@@ -41,7 +41,7 @@ object RommExtras {
         if (updates.size < 2) return updates
         val numbers = updates.map { (_, f) -> NUMBER.find(f.fileName)?.groupValues?.get(1)?.toLongOrNull() }
         if (numbers.none { it == null }) return listOf(updates[numbers.indexOf(numbers.maxByOrNull { it!! })])
-        val versions = updates.map { (_, f) -> DOTTED.find(f.fileName)?.groupValues?.get(1)?.split('.')?.map { it.toInt() } }
+        val versions = updates.map { (_, f) -> DOTTED.find(f.fileName.substringBeforeLast('.'))?.groupValues?.get(1)?.split('.')?.map { it.toInt() } }
         if (versions.none { it == null }) {
             val best =
                 versions.indices.maxWithOrNull { a, b ->
