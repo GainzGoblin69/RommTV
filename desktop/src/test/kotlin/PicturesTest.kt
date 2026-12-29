@@ -100,7 +100,7 @@ class PicturesTest {
                     Thread.sleep(50)
                 }
 
-            fun press(vararg keys: Key) =
+            fun press(keys: List<Key>) =
                 keys.forEach { key ->
                     for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, type))
                     wait()
@@ -108,45 +108,45 @@ class PicturesTest {
 
             fun look() = scene.render(time).let { image -> org.jetbrains.skia.Bitmap.makeFromImage(image).readPixels()!! }
             wait()
-            press(Key.DirectionDown, Key.Enter)
+            press(listOf(Key.DirectionDown, Key.Enter))
             assertTrue(state.open != null, "Home: a game opens")
-            press(Key.Escape, Key.DirectionRight, Key.Enter)
+            press(listOf(Key.Escape, Key.DirectionRight, Key.Enter))
             assertTrue(state.open != null, "Home: another game opens after coming back")
-            press(Key.Escape)
+            press(listOf(Key.Escape))
 
-            press(Key.PageDown)
+            press(listOf(Key.PageDown))
             assertTrue(state.tab == Tab.PLATFORMS)
-            press(Key.DirectionDown, Key.DirectionRight, Key.Enter)
+            press(listOf(Key.DirectionDown, Key.DirectionRight, Key.Enter))
             val console = state.console
             assertTrue(console != null, "Platforms: a platform opens")
-            press(Key.Enter)
+            press(listOf(Key.Enter))
             assertTrue(state.open != null, "Platform: its first game is selected straight away")
-            press(Key.Escape, Key.Escape)
+            press(listOf(Key.Escape, Key.Escape))
             assertTrue(state.open == null && state.console == null, "Back at the platforms")
-            press(Key.Enter)
+            press(listOf(Key.Enter))
             assertTrue(state.console === console, "The platform you came from is still selected")
-            press(Key.Escape)
+            press(listOf(Key.Escape))
 
-            press(Key.PageDown)
+            press(listOf(Key.PageDown))
             assertTrue(state.tab == Tab.INSTALLED)
-            press(Key.DirectionDown, Key.Enter)
+            press(listOf(Key.DirectionDown, Key.Enter))
             assertTrue(state.open != null, "Installed: a game opens")
-            press(Key.Escape)
+            press(listOf(Key.Escape))
 
-            press(Key.PageDown)
+            press(listOf(Key.PageDown))
             assertTrue(state.tab == Tab.SETTINGS)
             val before = look()
-            press(Key.DirectionDown)
+            press(listOf(Key.DirectionDown))
             val down = look()
-            press(Key.DirectionDown)
+            press(listOf(Key.DirectionDown))
             assertTrue(!before.contentEquals(down) && !down.contentEquals(look()), "Settings: the selection moves")
 
-            press(Key.PageDown)
+            press(listOf(Key.PageDown))
             assertTrue(state.tab == Tab.SEARCH)
-            press(Key.DirectionDown, Key.DirectionDown, Key.Enter)
+            press(listOf(Key.DirectionDown, Key.DirectionDown, Key.Enter))
             assertTrue(state.open != null, "Search: a game opens")
             // The shoulder buttons work from a game's page too
-            press(Key.PageDown, Key.PageDown, Key.DirectionDown, Key.Enter)
+            press(listOf(Key.PageDown, Key.PageDown, Key.DirectionDown, Key.Enter))
             assertTrue(state.console != null, "From a game's page to Platforms, two tabs on")
         }
     }
