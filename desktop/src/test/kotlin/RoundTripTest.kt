@@ -15,6 +15,7 @@ import rommtv.SteamPad
 import rommtv.SwitchGames
 import rommtv.Sync
 import java.io.File
+import com.swordfish.lemuroid.lib.romm.RommRom
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -159,6 +160,109 @@ class RoundTripTest {
             assertFalse(File(Dirs.retroArch, "app/xinput1_4.dll").exists(), "Its files are gone again")
         } finally {
             Gamepad.steam = false
+        }
+    }
+
+    /** GameCube and Wii saves with a stand-in for Dolphin that adds to the game's save each time, and another game's save that's nobody's business. */
+    @Test
+    fun dolphinSavesFollowYou() {
+        assumeTrue(Dirs.isWindows)
+        for ((slug, path) in listOf("ngc" to "GC/USA/Card A/01-GTST-save.gci", "wii" to "Wii/title/00010000/47545354/data/save.bin")) {
+            Dirs.base = Files.createTempDirectory("romm dol é").toFile()
+            val disc = ByteArray(0x8000).also { d ->
+                "GTST01".toByteArray().copyInto(d)
+                if (slug == "ngc") byteArrayOf(0xC2.toByte(), 0x33, 0x9F.toByte(), 0x3D).copyInto(d, 0x1C) else byteArrayOf(0x5D, 0x1C, 0x9E.toByte(), 0xA3.toByte()).copyInto(d, 0x18)
+            }
+            val server = FakeRomm(disc, slug, "Test Game.iso")
+            val session = RommSession().apply { signIn(server.url, "secret", "pc-1") }
+            val client = RommClient(session)
+            val rom = Library(client).refresh { _, _ -> }.single()
+            val console = Consoles.find(slug, slug)!!
+            val player = Player(client, GameFiles(client), RetroArch(), Sync(session, client))
+            val root = File(Dirs.base, "dolphin").apply { mkdirs() }
+            File(root, "app").mkdirs()
+            File(root, "version.txt").writeText(DolphinGames.VERSION)
+            val save = File(root, "User/$path")
+            val other = File(root, "User/" + path.replace("GTST", "GOTH").replace("47545354", "474f5448")).apply { parentFile.mkdirs() }
+            other.writeText("GOTHer game's")
+            val script = File(root, "stand-in.cmd")
+            script.writeText("@echo off\r\nmkdir \"${save.parentFile.name.let { "%~2\\" + path.substringBeforeLast('/').replace('/', '\\') }}\" 2>nul\r\n<nul set /p=GTST>> \"%~2\\${path.replace('/', '\\')}\"\r\n")
+            player.dolphin.command = { listOf("cmd", "/c", script.path) }
+
+            fun play() = player.play(rom, console, { text, _, _ -> println("  $text") }, { error("No choice expected") }).also { println("-> $it") }
+
+            fun latest(): Map<String, String> {
+                val file = File(Dirs.temp, "check.zip").apply { writeBytes(server.saves.last().bytes) }
+                return java.util.zip.ZipFile(file).use { z -> z.entries().asSequence().associate { it.name to String(z.getInputStream(it).readBytes()) } }
+            }
+            play()
+            val name = path.substringAfter('/')
+            assertEquals(mapOf(name to "GTST"), latest(), "Only this game's save goes up")
+            server.addSave(zip(name to "GTSTphone".toByteArray(), "../../../evil.gci" to "GTST".toByteArray()))
+            play()
+            assertEquals(mapOf(name to "GTSTphoneGTST"), latest(), "Carried on from the phone's save")
+            assertEquals("GOTHer game's", other.readText())
+            assertEquals("GTST", root.walkTopDown().first { "save-backups" in it.path && it.isFile }.readText(), "The replaced save is kept")
+            val saves = server.saves.size
+            player.dolphin.command = { listOf("cmd", "/c", "exit 0 & rem") }
+            play()
+            assertEquals(saves, server.saves.size, "Nothing new, nothing sent")
+        }
+    }
+
+    /** A GameCube program that hands what the controller sends to an address that isn't there, so it ends up in Dolphin's log. */
+    private fun padProgram(): ByteArray {
+        val code =
+            listOf(
+                0x3C60CC00, 0x3C800040, 0x60840300, 0x90836400L, 0x3C800007, 0x608401F8, 0x90836430L, 0x3C808000, 0x90836438L, 0x38C00000,
+                0x80836404L, 0x7C043040, 0x4182FFF8, 0x7C862378, 0x90837000L, 0x4BFFFFEC,
+            ).map { it.toLong().toInt() }
+        val dol = java.nio.ByteBuffer.allocate(0x200)
+        dol.putInt(0x00, 0x100).putInt(0x48, 0x80003100L.toInt()).putInt(0x90, 0x100).putInt(0xE0, 0x80003100L.toInt())
+        code.forEachIndexed { i, op -> dol.putInt(0x100 + 4 * i, op) }
+        return dol.array()
+    }
+
+    /** The real Dolphin: downloads it, opens a program, sees a made-up controller's buttons arrive, and closes it. */
+    @Test
+    fun dolphinReallyPlays() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm dolphin é").toFile()
+        val rom = RommRom(5, 1, "ngc", "ngc", "Pads", "pads.dol", 1_000L, null, null, emptyList())
+        val game = File(Dirs.temp, "pads.dol").apply { writeBytes(padProgram()) }
+        val dolphin = DolphinGames()
+        val user = File(Dirs.base, "dolphin/User")
+        File(user, "Config").mkdirs()
+        File(user, "Config/Dolphin.ini").writeText("[Core]\r\nMyOwnSetting = 5\r\n")
+        dolphin.testSettings =
+            listOf(
+                listOf("Logger", "Options", "WriteToFile", "True"), listOf("Logger", "Options", "Verbosity", "2"), listOf("Logger", "Logs", "MI", "True"),
+                listOf("Dolphin", "DSP", "Backend", "No Audio Output"),
+            )
+        dolphin.testEnv = mapOf("ROMM_PAD_TEST" to "1")
+        Gamepad.slots = listOf(0)
+        try {
+            dolphin.ensure(rom) { text, d, t -> if (d == t || t == 0L) println("  $text") }
+            println(File(Dirs.base, "dolphin/app/build_info.txt").takeIf { it.exists() }?.readText())
+            val started = System.currentTimeMillis()
+            dolphin.run(rom, game) { p ->
+                kotlin.concurrent.thread {
+                    Thread.sleep(14_000)
+                    println("Closing it")
+                    dolphin.close(p)
+                }
+            }
+            val seconds = (System.currentTimeMillis() - started) / 1000
+            println("Ran for $seconds s")
+            val log = File(user, "Logs/dolphin.log").takeIf { it.exists() }?.readText().orEmpty()
+            log.lines().take(8).forEach { println("  LOG $it") }
+            log.lines().filter { "val=" in it }.takeLast(6).forEach { println("  LOG $it") }
+            assertTrue(seconds in 13..27, "Closed when asked, by itself: $seconds s")
+            assertTrue(Regex("val=0180").containsMatchIn(log), "A reaches the game")
+            assertTrue(Regex("val=0080").containsMatchIn(log), "And is let go again")
+            assertTrue("MyOwnSetting = 5" in File(user, "Config/Dolphin.ini").readText(), "Settings of your own stay")
+        } finally {
+            Gamepad.slots = emptyList()
         }
     }
 

@@ -2,7 +2,6 @@ package rommtv
 
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommException
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import timber.log.Timber
 import java.io.File
@@ -38,7 +37,7 @@ class RetroArch {
         if (!exe.exists()) {
             val archive = File(Dirs.temp, "RetroArch.7z")
             val version = newest()
-            fetch("$BUILDBOT/stable/$version/windows/x86_64/RetroArch.7z", archive) { d, t -> onStep("Getting RetroArch", d, t) }
+            Web.fetch("$BUILDBOT/stable/$version/windows/x86_64/RetroArch.7z", archive, "RetroArch") { d, t -> onStep("Getting RetroArch", d, t) }
             onStep("Unpacking RetroArch", 0, 0)
             val unpacked = File(root, "app.new").apply { deleteRecursively() }
             Archives.extract(archive, unpacked)
@@ -53,7 +52,7 @@ class RetroArch {
         }
         if (!core(console).exists()) {
             val zip = File(Dirs.temp, "${console.core}.zip")
-            fetch("$BUILDBOT/nightly/windows/x86_64/latest/${console.core}_libretro.dll.zip", zip) { d, t ->
+            Web.fetch("$BUILDBOT/nightly/windows/x86_64/latest/${console.core}_libretro.dll.zip", zip, "RetroArch") { d, t ->
                 onStep("Getting the ${console.name} emulator", d, t)
             }
             val unpacked = File(Dirs.temp, console.core)
@@ -74,31 +73,6 @@ class RetroArch {
                     .maxWithOrNull(compareBy({ it[0] }, { it[1] }, { it[2] }))!!.joinToString(".")
             }
         }.onFailure { Timber.w(it, "Couldn't list RetroArch versions") }.getOrDefault("1.22.2")
-
-    /** A plain download: RommClient's own would send your RomM sign-in along. */
-    private fun fetch(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
-        val part = File(dest.path + ".part")
-        RommClient.http.newCall(Request.Builder().url(url.toHttpUrl()).build()).execute().use { r ->
-            if (!r.isSuccessful) throw RommException("RetroArch's download site answered with error ${r.code}", r.code)
-            val total = r.body!!.contentLength()
-            r.body!!.byteStream().use { input ->
-                part.outputStream().use { out ->
-                    val buffer = ByteArray(256 * 1024)
-                    var done = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        done += n
-                        onProgress(done, total)
-                    }
-                    if (total > 0 && done != total) throw RommException("The RetroArch download stopped early. Try again.")
-                }
-            }
-        }
-        dest.delete()
-        if (!part.renameTo(dest)) throw RommException("Couldn't save ${dest.name}")
-    }
 
     /** RetroArch on its own, for its settings (controllers, shaders and so on). Null if it isn't set up yet. */
     fun openMenu(): Process? {

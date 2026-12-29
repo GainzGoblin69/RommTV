@@ -231,6 +231,8 @@ class PicturesTest {
         val switch = roms.first { it.platformSlug == "switch" }
         picture("9a-graphics", page = { GamePage(it, switch, detail to history, startGraphics = true) })
         picture("9a-frames", page = { GamePage(it, switch, detail to history, startFrames = true) })
+        val wii = RommRom(91, 1, "wii", "wii", "Test Wii game", "w.iso", 4_000_000_000L, null, null, emptyList())
+        picture("9a-wii", page = { GamePage(it, wii, detail to history, startControls = true) })
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }

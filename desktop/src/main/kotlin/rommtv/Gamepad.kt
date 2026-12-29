@@ -33,6 +33,16 @@ object Gamepad {
     @Volatile
     var playing = false
 
+    /** Which of the four places for controllers are taken. */
+    @Volatile
+    var slots: List<Int> = emptyList()
+
+    @Volatile
+    private var leavingSince = 0L
+
+    /** Start + Select held for a second, for games that can't be asked to look for that themselves. */
+    val wantsOut get() = leavingSince.let { it != 0L && System.currentTimeMillis() - it >= 1000 }
+
     /** Whether Steam is open as well, which makes that controller type and move the mouse. */
     var steamOpen by mutableStateOf(false)
 
@@ -54,11 +64,17 @@ object Gamepad {
                 // Any controller can use the menus: whichever has something pressed
                 var found = false
                 var key = 0
+                var leaving = false
+                val there = mutableListOf<Int>()
                 for (i in 0..3) {
-                    if (key != 0 || input.XInputGetState(i, state) != 0) continue
+                    if (input.XInputGetState(i, state) != 0) continue
                     found = true
-                    key = key(state)
+                    there += i
+                    if (key == 0) key = key(state)
+                    leaving = leaving || state.getShort(4).toInt() and 0x30 == 0x30
                 }
+                slots = there
+                if (!leaving) leavingSince = 0 else if (leavingSince == 0L) leavingSince = System.currentTimeMillis()
                 if (connected != found) connected = found
                 val now = System.currentTimeMillis()
                 val kind = pad?.first?.RommSteamPad() ?: 0

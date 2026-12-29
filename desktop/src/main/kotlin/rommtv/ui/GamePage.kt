@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import rommtv.Activity
+import rommtv.DolphinGames
 import rommtv.SwitchGames
 import java.text.DateFormat
 import java.util.Calendar
@@ -70,6 +71,7 @@ fun GamePage(
     startPicking: Boolean = false,
     startGraphics: Boolean = false,
     startFrames: Boolean = false,
+    startControls: Boolean = false,
 ) {
     val play = remember { FocusRequester() }
     var detail by remember(rom.id) { mutableStateOf(preview?.first) }
@@ -82,7 +84,9 @@ fun GamePage(
     var preset by remember(rom.id) { mutableStateOf(SwitchGames.preset(rom.id)) }
     var framing by remember(rom.id) { mutableStateOf(startFrames) }
     var frames by remember(rom.id) { mutableStateOf(SwitchGames.frames(rom.id)) }
-    val overlay = picking || graphics || framing || picture != null
+    var holding by remember(rom.id) { mutableStateOf(startControls) }
+    var controls by remember(rom.id) { mutableStateOf(DolphinGames.wiiControls(rom.id)) }
+    val overlay = picking || graphics || framing || holding || picture != null
     LaunchedEffect(rom.id, overlay, busy, state.backInFront) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
@@ -108,6 +112,7 @@ fun GamePage(
                     picking = false
                     graphics = false
                     framing = false
+                    holding = false
                     picture = null
                 }
                 true
@@ -149,7 +154,8 @@ fun GamePage(
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
                         Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
                         if (console?.addon == true) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
-                        if (console?.addon == true) Pill("Extra frames: ${SwitchGames.framesName(frames)}") { if (state.busyWith == null) framing = true }
+                        if (console?.isWii == true) Pill("Controls: ${DolphinGames.wiiControlsName(controls)}") { if (state.busyWith == null) holding = true }
+                        if (console?.isSwitch == true) Pill("Extra frames: ${SwitchGames.framesName(frames)}") { if (state.busyWith == null) framing = true }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
                         if (installed && !busy) Pill("Remove from this PC") { state.remove(rom) }
@@ -212,7 +218,9 @@ fun GamePage(
             }
         }
         if (graphics) {
-            Picker("Graphics", SwitchGames.presets().map { Triple(it.id, it.name, "${it.lines}p, ${it.about}") }, "For this game only. If it runs slowly, pick a lower one.", preset, { graphics = false }) {
+            val choices =
+                if (console?.isSwitch == true) SwitchGames.presets().map { Triple(it.id, it.name, "${it.lines}p, ${it.about}") } else DolphinGames.presets().map { Triple(it.id, it.name, it.about) }
+            Picker("Graphics", choices, "For this game only. If it runs slowly, pick a lower one.", preset, { graphics = false }) {
                 SwitchGames.setPreset(rom.id, it)
                 preset = it
                 graphics = false
@@ -229,6 +237,13 @@ fun GamePage(
                 SwitchGames.setFrames(rom.id, it)
                 frames = it
                 framing = false
+            }
+        }
+        if (holding) {
+            Picker("Controls", DolphinGames.wiiChoices, "For this game only. Wii games were made for different controllers; the game's box or manual says which.", controls, { holding = false }) {
+                DolphinGames.setWiiControls(rom.id, it)
+                controls = it
+                holding = false
             }
         }
         picture?.let { i -> FullPicture(state, shots, i, { picture = it }, { picture = null }) }

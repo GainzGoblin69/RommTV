@@ -3,12 +3,11 @@ package com.swordfish.lemuroid.app.tv.romm
 import android.content.Context
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.romm.RommDisc
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import timber.log.Timber
 import java.io.File
-import java.io.RandomAccessFile
-import java.util.zip.Inflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -98,7 +97,7 @@ object FolderSaves {
         prefs.getString(game.fileUri, null)?.let { return it }
         val romId = RommSync.romId(game) ?: return null
         val file = RommGameFiles(context).primaryFile(romId) ?: return null
-        val code = runCatching { if (is3ds(game)) readTitleId(file) else readCode(file) }.onFailure { Timber.w(it, "Couldn't read the disc ID") }.getOrNull()
+        val code = runCatching { if (is3ds(game)) RommDisc.titleId(file) else RommDisc.code(file) }.onFailure { Timber.w(it, "Couldn't read the disc ID") }.getOrNull()
         if (code != null) prefs.edit().putString(game.fileUri, code).apply()
         return code
     }
@@ -152,7 +151,7 @@ object FolderSaves {
             }
         }
         // Only replace the bundle when the saves actually changed, so its date means "last saved"
-        if (!bundle.exists() || !temp.readBytes().contentEquals(bundle.readBytes())) {
+        if (!bundle.exists() || runCatching { RommDisc.contents(bundle) }.getOrNull() != RommDisc.contents(temp)) {
             temp.copyTo(bundle, overwrite = true)
             bundle.setLastModified(files.maxOf { it.lastModified() })
         }
@@ -190,98 +189,6 @@ object FolderSaves {
                 if (dest.exists()) dest.copyTo(File(dest.parentFile, dest.name + ".bak"), overwrite = true)
                 dest.outputStream().use { zip.copyTo(it) }
             }
-        }
-    }
-
-    // ---- the 3DS title id, from a .3ds (NCSD) file: its first partition's NCCH header
-
-    private fun readTitleId(file: File): String? =
-        RandomAccessFile(file, "r").use { raf ->
-            fun le(
-                bytes: ByteArray,
-                at: Int,
-                n: Int,
-            ): Long = (0 until n).fold(0L) { acc, i -> acc or ((bytes[at + i].toLong() and 0xFF) shl (8 * i)) }
-            val ncsd = readAt(raf, 0, 0x200) ?: return null
-            val id: Long? =
-                if (String(ncsd, 0x100, 4, Charsets.US_ASCII) == "NCSD") {
-                    val partition = le(ncsd, 0x120, 4) * 0x200
-                    val ncch = readAt(raf, partition, 0x200)
-                    if (ncch != null && String(ncch, 0x100, 4, Charsets.US_ASCII) == "NCCH") le(ncch, 0x118, 8) else le(ncsd, 0x108, 8)
-                } else if (String(ncsd, 0x100, 4, Charsets.US_ASCII) == "NCCH") {
-                    le(ncsd, 0x118, 8)
-                } else {
-                    null
-                }
-            id?.takeIf { it != 0L }?.let { "%016x".format(it) }
-        }
-
-    // ---- the disc ID, from any of the formats the app plays
-
-    private val GC_MAGIC = byteArrayOf(0xC2.toByte(), 0x33, 0x9F.toByte(), 0x3D)
-    private val WII_MAGIC = byteArrayOf(0x5D, 0x1C, 0x9E.toByte(), 0xA3.toByte())
-
-    private fun readCode(file: File): String? =
-        RandomAccessFile(file, "r").use { raf ->
-            val magic = ByteArray(4).also { raf.readFully(it) }
-            val text = String(magic, Charsets.ISO_8859_1)
-            val header =
-                when {
-                    text == "CISO" -> readAt(raf, 0x8000, 0x20)
-                    // WBFS: the disc's header copy starts at the second drive sector (sector size: 2^byte 8)
-                    text == "WBFS" -> readAt(raf, 8, 1)?.let { shift -> readAt(raf, 1L shl (shift[0].toInt() and 0x1F), 0x20) }
-                    text.startsWith("WIA") || text.startsWith("RVZ") -> readAt(raf, 0x58, 0x20)
-                    // GCZ: compressed blocks; the disc header is at the start of the first one
-                    magic.contentEquals(byteArrayOf(0x01, 0xC0.toByte(), 0x0B, 0xB1.toByte())) -> gczHeader(raf)
-                    else -> readAt(raf, 0, 0x20)
-                } ?: return null
-            val isGc = header.copyOfRange(0x1C, 0x20).contentEquals(GC_MAGIC)
-            val isWii = header.copyOfRange(0x18, 0x1C).contentEquals(WII_MAGIC)
-            if (!isGc && !isWii) return null
-            String(header, 0, 4, Charsets.US_ASCII).takeIf { code -> code.all { it.isLetterOrDigit() } }
-        }
-
-    private fun readAt(
-        raf: RandomAccessFile,
-        offset: Long,
-        length: Int,
-    ): ByteArray? {
-        if (raf.length() < offset + length) return null
-        raf.seek(offset)
-        return ByteArray(length).also { raf.readFully(it) }
-    }
-
-    private fun gczHeader(raf: RandomAccessFile): ByteArray? {
-        val head = readAt(raf, 0, 32) ?: return null
-        fun le(
-            bytes: ByteArray,
-            at: Int,
-            n: Int,
-        ): Long = (0 until n).fold(0L) { acc, i -> acc or ((bytes[at + i].toLong() and 0xFF) shl (8 * i)) }
-        val numBlocks = le(head, 28, 4).toInt()
-        if (numBlocks < 1) return null
-        val pointers = readAt(raf, 32, 16.coerceAtMost(8 * numBlocks)) ?: return null
-        val dataStart = 32L + numBlocks * 12L
-        val first = le(pointers, 0, 8)
-        val uncompressed = first and (1L shl 63) != 0L
-        val start = first and (1L shl 63).inv()
-        val end = if (numBlocks > 1) le(pointers, 8, 8) and (1L shl 63).inv() else le(head, 8, 8)
-        val size = (end - start).coerceIn(0L, 1L shl 20).toInt()
-        val block = readAt(raf, dataStart + start, size) ?: return null
-        if (uncompressed) return block.copyOf(0x20)
-        val inflater = Inflater()
-        return try {
-            inflater.setInput(block)
-            val out = ByteArray(0x20)
-            var got = 0
-            while (got < out.size && !inflater.finished()) {
-                val n = inflater.inflate(out, got, out.size - got)
-                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-                got += n
-            }
-            out.takeIf { got == out.size }
-        } finally {
-            inflater.end()
         }
     }
 }

@@ -13,11 +13,16 @@ class Console(
     val keepZipped: Boolean = false,
     /** Fetch the platform's firmware from RomM too. */
     val bios: Boolean = false,
-    /** Runs in its own add-on instead of RetroArch (see SwitchGames), with saves that are folders packed into one file. */
+    /** Runs in a program of its own instead of RetroArch (see OwnProgram), with saves that are folders packed into one file. */
     val addon: Boolean = false,
-)
+) {
+    val isSwitch get() = "switch" in slugs
+    val isWii get() = "wii" in slugs
+}
 
 object Consoles {
+    private val DISCS = listOf("rvz", "iso", "ciso", "gcz", "wia")
+
     val all =
         listOf(
             Console("NES", listOf("nes", "famicom"), "fceumm", listOf("fceumm", "nestopia"), listOf("nes", "unf", "unif", "fds"), bios = true),
@@ -60,6 +65,8 @@ object Consoles {
                 keepZipped = true,
                 bios = true,
             ),
+            Console("GameCube", listOf("ngc", "gamecube", "gc"), "dolphin", listOf("dolphin"), DISCS + "gcm", addon = true),
+            Console("Wii", listOf("wii"), "dolphin", listOf("dolphin"), listOf("wbfs") + DISCS, addon = true),
             Console("Switch", listOf("switch"), "", listOf("switch"), listOf("nsp", "xci", "nsz", "xcz", "nro"), addon = true),
         )
 

@@ -7,6 +7,7 @@ on:
       - "desktop/**"
       - ".github/workflows/windows.yml"
       - "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/romm/RommClient.kt"
+      - "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/romm/RommDisc.kt"
   workflow_dispatch:
 
 permissions:

@@ -10,6 +10,9 @@ import java.io.File
 /** One press of Play, start to finish: files, emulator, newest save, the game, and the save back to RomM. Blocking. */
 class Player(private val client: RommClient, val files: GameFiles, val retroArch: RetroArch, val sync: Sync) {
     val switch = SwitchGames(client)
+    val dolphin = DolphinGames()
+
+    private fun own(console: Console): OwnProgram? = if (!console.addon) null else if (console.isSwitch) switch else dolphin
 
     /** Whether the last game got as far as opening its window. */
     var ran = false
@@ -25,14 +28,15 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         pick: RommSave? = null,
     ): String {
         ran = false
-        if (console.addon) switch.ensure(rom, onStep) else retroArch.ensure(console, onStep)
+        val own = own(console)
+        own?.ensure(rom, onStep) ?: retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
         val game = files.prepare(rom, console) { d, t -> onStep("Getting the game", d, t) }
 
         onStep("Checking your save", 0, 0)
         val save = sync.saveFile(rom.id, console, game)
         // Not caught: without knowing what's on this PC, a newer save could be replaced
-        if (console.addon) switch.pack(rom, game, save)
+        own?.pack(rom, game, save)
         var note: String? = null
         if (pick != null) {
             // Not caught: you asked for this save, so don't quietly start with another
@@ -50,10 +54,9 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                 note = "Couldn't check RomM for a newer save (${it.message})."
             }
 
-        if (console.addon) switch.unpack(rom, game, save)
+        own?.unpack(rom, game, save)
 
-        // Joy-Cons as real Switch controllers, with their motion, for this game only
-        val joyCons = if (console.addon) JoyCons.use(JoyCons.SWITCH) else null
+        val joyCons = own?.controllers(rom)
 
         onStep("Playing", 0, 0)
         ran = true
@@ -64,17 +67,17 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
         sync.setPending(rom.id, earlier)
         val problem = runCatching {
-            if (console.addon) switch.run(rom, game) { LastSpot.watch(it, rom.id) } else retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
+            own?.run(rom, game) { LastSpot.watch(it, rom.id) } ?: retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
         Gamepad.playing = false
-        if (console.addon) JoyCons.menus()
+        if (own != null) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
         onStep("Sending your save to RomM", 0, 0)
         val synced =
             runCatching {
-                if (console.addon) switch.pack(rom, game, save)
+                own?.pack(rom, game, save)
                 sync.after(rom, console, game, plays)
             }.fold(
                 onSuccess = { sent ->
@@ -87,7 +90,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                     "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
                 },
             )
-        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, switch.framesProblem.takeIf { console.addon }, synced ?: note).joinToString(" ")
+        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, own?.note, synced ?: note).joinToString(" ")
     }
 
     /** Sends saves that didn't make it earlier. Returns how many games are still waiting. */
@@ -97,7 +100,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: continue
             val game = files.primary(romId) ?: continue
             runCatching {
-                if (console.addon) switch.pack(rom, game, sync.saveFile(romId, console, game))
+                own(console)?.pack(rom, game, sync.saveFile(romId, console, game))
                 sync.after(rom, console, game, sync.pendingPlays(romId))
                 sync.setPending(romId, null)
             }.onFailure { Timber.w(it, "Still can't sync game $romId") }

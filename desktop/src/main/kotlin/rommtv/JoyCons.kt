@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 object JoyCons {
     const val MENUS = "Xbox"
     const val SWITCH = "Switch 1"
+    const val WII = "Wii Real"
 
     /** The automatic test puts its own folder here. */
     var folder: File? = System.getenv("LOCALAPPDATA")?.let { File(it, "Switch 2 Connect Slim") }
@@ -29,6 +30,12 @@ object JoyCons {
     private fun status(): JSONObject? = read("romm-status.json")?.takeIf { s -> ProcessHandle.of(s.optLong("pid")).map { it.isAlive }.orElse(false) }
 
     val running get() = status() != null
+
+    /** How many players hold controllers that come through Slim right now. */
+    val players get() = if (installed) status()?.optInt("players") ?: 0 else 0
+
+    /** The mode it's in now. */
+    val mode get() = status()?.optString("mode").orEmpty()
 
     var automatic: Boolean
         get() = Settings.text("joycons", "on") == "on"
@@ -106,7 +113,7 @@ object JoyCons {
                 !automatic -> "Switch 2 Connect Slim stays in the mode you pick there."
                 s == null -> "Switch 2 Connect Slim isn't open. It opens with this app."
                 !s.optBoolean("ok", true) -> s.optString("error")
-                else -> "Real Switch controllers in Switch games, a normal controller everywhere else. Now: ${s.optString("mode")}."
+                else -> "Real Switch controllers in Switch games, real Wii Remotes in Wii games, a normal controller everywhere else. Now: ${s.optString("mode")}."
             }
     }
 }

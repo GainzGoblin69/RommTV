@@ -18,7 +18,7 @@ import java.util.zip.ZipOutputStream
  * runs the RomM server keeps it ("RommTV-Switch-Windows.7z"), with their own prod.keys and firmware, in the Switch
  * platform's firmware. Saves travel in the same form as Android's, so they carry on between the two.
  */
-class SwitchGames(private val client: RommClient) {
+class SwitchGames(private val client: RommClient) : OwnProgram {
     private val root get() = File(Dirs.base, "switch").apply { mkdirs() }
     private val app get() = File(root, "app")
 
@@ -40,7 +40,7 @@ class SwitchGames(private val client: RommClient) {
     private fun RommFirmware.fingerprint() = "${md5.orEmpty()}-$size"
 
     /** The add-on, the owner's keys and the firmware, from the server. */
-    fun ensure(rom: RommRom, onStep: (String, Long, Long) -> Unit) {
+    override fun ensure(rom: RommRom, onStep: (String, Long, Long) -> Unit) {
         val answer = runCatching { client.firmware(rom.platformId) }
         val files = answer.getOrNull()
         val addon = files?.firstOrNull { it.fileName.startsWith("RommTV-Switch-Windows", true) && it.fileName.endsWith(".7z", true) }
@@ -86,6 +86,11 @@ class SwitchGames(private val client: RommClient) {
     }
 
     // ---- extra frames, made between the real ones with the owner's own Lossless.dll
+
+    override val note get() = framesProblem
+
+    /** Joy-Cons as real Switch controllers, with their motion, for this game only. */
+    override fun controllers(rom: RommRom) = JoyCons.use(JoyCons.SWITCH)
 
     /** Why the last game didn't have the extra frames you chose, if it didn't. */
     var framesProblem: String? = null
@@ -224,7 +229,7 @@ class SwitchGames(private val client: RommClient) {
         }.toMap()
 
     /** Packs the game's save into [bundle]. Left alone when nothing changed, so the same save stays the same file everywhere. */
-    fun pack(rom: RommRom, game: File, bundle: File) {
+    override fun pack(rom: RommRom, game: File, bundle: File) {
         val info = ask(rom, game)
         val now = contents(info)
         if (now.isEmpty()) {
@@ -250,7 +255,7 @@ class SwitchGames(private val client: RommClient) {
     }
 
     /** Puts [bundle] in place as the game's save, unless it already is. The one it replaces is kept beside it. */
-    fun unpack(rom: RommRom, game: File, bundle: File) {
+    override fun unpack(rom: RommRom, game: File, bundle: File) {
         if (bundle.length() == 0L) return
         val info = ask(rom, game)
         val incoming = contents(bundle)
@@ -278,7 +283,7 @@ class SwitchGames(private val client: RommClient) {
     // ---- playing
 
     /** Runs the game and waits until you quit. */
-    fun run(rom: RommRom, game: File, whilePlaying: (Process) -> Unit = {}) {
+    override fun run(rom: RommRom, game: File, whilePlaying: (Process) -> Unit) {
         val loaded = File(Dirs.temp, "switch-loaded.txt").apply { delete() }
         val picture = presets().first { it.id == preset(rom.id) }
         val env =
