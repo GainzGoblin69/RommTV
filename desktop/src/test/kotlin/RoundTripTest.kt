@@ -432,7 +432,7 @@ val there = "%~2\\" + path.replace('/', '\\')
         // A new version of the add-on replaces the program and leaves the save
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", (script + "\r\nrem newer").toByteArray())
         play()
-        assertEquals(mapOf("account/progress.bin" to "phonexxxx"), latest())
+        assertEquals(mapOf("account/progress.bin" to "phonexxxxxxx"), latest())
         assertTrue("newer" in File(Dirs.base, "switch/app/RommTV-Switch.cmd").readText())
 
         server.firmware["RommTV-Switch-Windows.7z"] = sevenZip("RommTV-Switch.cmd", script.replace("echo 1>", "exit 9 &&").toByteArray())
