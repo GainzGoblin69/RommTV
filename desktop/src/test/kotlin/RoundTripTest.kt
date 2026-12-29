@@ -244,7 +244,7 @@ val there = "%~2\\" + path.replace('/', '\\')
         dolphin.ensure(rom) { _, _, _ -> }
         dolphin.run(rom, game) { p -> kotlin.concurrent.thread { Thread.sleep(20_000); dolphin.close(p) } }
         val log = File(Dirs.base, "dolphin/User/Logs/dolphin.log").readText()
-        log.lines().take(40).forEach { println("  LOG $it") }
+        log.lines().filter { it.isNotBlank() && "BluetoothFind" !in it }.take(40).forEach { println("  LOG $it") }
         assertTrue("Connected real wiimote to slot 1" in log)
     }
 
