@@ -161,6 +161,10 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         }
     }
 
+    /** Goes up each time the window comes back after a game, so the page selects its button again. */
+    var backInFront by mutableStateOf(0)
+        private set
+
     fun play(rom: RommRom, pick: RommSave? = null) {
         val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: return
         if (busyWith != null) return
@@ -193,7 +197,12 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
                 }
             results = results + (rom.id to result)
             busyWith = null
-            if (player.ran) launch(Dispatchers.IO) { Front.take() }
+            if (player.ran) {
+                launch {
+                    withContext(Dispatchers.IO) { Front.take() }
+                    backInFront++
+                }
+            }
             findInstalled()
             refreshLists()
         }

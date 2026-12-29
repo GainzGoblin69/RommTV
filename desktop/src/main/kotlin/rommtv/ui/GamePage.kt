@@ -83,7 +83,7 @@ fun GamePage(
     var framing by remember(rom.id) { mutableStateOf(startFrames) }
     var frames by remember(rom.id) { mutableStateOf(SwitchGames.frames(rom.id)) }
     val overlay = picking || graphics || framing || picture != null
-    LaunchedEffect(rom.id, overlay, busy) { if (!overlay) runCatching { play.requestFocus() } }
+    LaunchedEffect(rom.id, overlay, busy, state.backInFront) { if (!overlay) runCatching { play.requestFocus() } }
     LaunchedEffect(rom.id, busy) {
         if (busy || preview != null) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { state.client.romDetail(rom.id) } }.onSuccess { detail = it }
