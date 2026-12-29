@@ -45,7 +45,7 @@ object Front {
             val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
             if (runCatching { isFront(w) }.getOrDefault(false) && owner != null) return
         }
-        Timber.w("The window didn't come back in front")
+        Timber.i("The window didn't come back in front")
     }
 
     private fun bring(w: Window, force: Boolean) {
