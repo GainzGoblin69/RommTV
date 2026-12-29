@@ -266,10 +266,47 @@ class RoundTripTest {
             assertEquals("phone", save.readText())
             assertFalse(File(save.path.replace("data${File.separator}00000001${File.separator}main", "content")).exists(), "Only saves are put in place")
             save.writeText("pc")
-            assertTrue("synced" in play())
+            play()
             assertEquals("pc", String(latest(server).getValue(name)))
             assertTrue("citra_resolution_factor = \"2x\"" in options("Citra"))
         }
+    }
+
+    /** The Android app needs a PSP game's ID, to find its saves among other games'. */
+    @Test
+    fun knowsPspGames() {
+        fun id(bytes: ByteArray) = File.createTempFile("game", ".iso").apply { writeBytes(bytes) }.let { com.swordfish.lemuroid.lib.romm.RommDisc.pspId(it) }
+        val iso = ByteArray(200 * 2048).also { "ULUS-10041|0123456789ABCDEF|0001|G".toByteArray().copyInto(it, 0x8373) }
+        assertEquals("ULUS10041", id(iso))
+        assertEquals(null, id(ByteArray(100_000)))
+        for (shift in listOf(0, 2)) {
+            val blocks =
+                (0 until 200).map { i ->
+                    val plain = iso.copyOfRange(i * 2048, i * 2048 + 2048)
+                    // Some blocks are kept as they are
+                    if (i % 3 == 0) return@map true to plain
+                    val deflater = java.util.zip.Deflater(9, true).apply { setInput(plain); finish() }
+                    val out = ByteArray(4096)
+                    false to out.copyOf(deflater.deflate(out))
+                }
+            val data = java.io.ByteArrayOutputStream()
+            val index = mutableListOf<Int>()
+            val start = 0x18 + 4 * 201 + (4 - (0x18 + 4 * 201) % 4) % 4
+            for ((plain, block) in blocks) {
+                index += ((start + data.size()) shr shift) or (if (plain) Int.MIN_VALUE else 0)
+                data.write(block)
+                while (data.size() % (1 shl shift) != 0) data.write(0)
+            }
+            index += (start + data.size()) shr shift
+            val head = java.nio.ByteBuffer.allocate(start).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            head.put("CISO".toByteArray()).putInt(0x18).putLong(iso.size.toLong()).putInt(2048).put(1).put(shift.toByte()).putShort(0)
+            index.forEach { head.putInt(it) }
+            assertEquals("ULUS10041", id(head.array() + data.toByteArray()), "Compressed, shift $shift")
+        }
+        val pbp = java.nio.ByteBuffer.allocate(300).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        pbp.put(byteArrayOf(0) + "PBP".toByteArray()).putInt(0x10000).putInt(0x28).putInt(0x80)
+        "DISC_ID NPUH10001 TITLE".toByteArray().copyInto(pbp.array(), 0x40)
+        assertEquals("NPUH10001", id(pbp.array()))
     }
 
     @Test

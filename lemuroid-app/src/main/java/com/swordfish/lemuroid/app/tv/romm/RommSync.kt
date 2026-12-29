@@ -140,6 +140,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
             RommPlaySession(info.id, SLOT, startMillis, endMillis, durationMillis.coerceAtLeast(1000))
                 .takeIf { endMillis - startMillis >= 1000 }
         val plays = pendingPlays(game.fileUri) + listOfNotNull(play)
+        FolderSaves.played(appContext, game, startMillis)
         val result = upload(game, info, coreID, plays)
         if (result.done) {
             clearPending(game.fileUri)

@@ -6,7 +6,7 @@ import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.ZipInputStream
 
-/** Reads which game a GameCube, Wii or 3DS file is, to find its saves. Used by both the Android and the Windows app. */
+/** Reads which game a GameCube, Wii, 3DS or PSP file is, to find its saves. Used by both the Android and the Windows app. */
 object RommDisc {
     private val GC_MAGIC = byteArrayOf(0xC2.toByte(), 0x33, 0x9F.toByte(), 0x3D)
     private val WII_MAGIC = byteArrayOf(0x5D, 0x1C, 0x9E.toByte(), 0xA3.toByte())
@@ -49,6 +49,62 @@ object RommDisc {
                 }
             id?.takeIf { it != 0L }?.let { "%016x".format(it) }
         }
+
+    private val PSP_DISC = Regex("([A-Z]{4})-(\\d{5})\\|")
+    private val PSP_ID = Regex("[A-Z]{4}\\d{5}")
+
+    /** A PSP game's ID (like ULUS10041), which its save folders' names start with. Null when the file doesn't say. */
+    fun pspId(file: File): String? =
+        RandomAccessFile(file, "r").use { raf ->
+            val magic = String(readAt(raf, 0, 4) ?: return null, Charsets.ISO_8859_1)
+            if (magic == "\u0000PBP") {
+                // Its description, between two of the addresses at the start
+                val from = le(readAt(raf, 8, 4) ?: return null, 0, 4)
+                val to = le(readAt(raf, 12, 4) ?: return null, 0, 4)
+                val about = readAt(raf, from, (to - from).coerceIn(0, 65_536).toInt()) ?: return null
+                return PSP_ID.find(String(about, Charsets.ISO_8859_1))?.value
+            }
+            // A disc says it near its start, in the volume's description and in UMD_DATA.BIN
+            val start = if (magic == "CISO") csoStart(raf) else readAt(raf, 0, minOf(PSP_START.toLong(), raf.length()).toInt())
+            PSP_DISC.find(String(start ?: return null, Charsets.ISO_8859_1))?.let { it.groupValues[1] + it.groupValues[2] }
+        }
+
+    private const val PSP_START = 1024 * 1024
+
+    /** The start of a CSO, unpacked: blocks compressed one by one, after a list of where each begins. */
+    private fun csoStart(raf: RandomAccessFile): ByteArray? {
+        val head = readAt(raf, 0, 0x18) ?: return null
+        val block = le(head, 16, 4).toInt().takeIf { it in 512..65_536 } ?: return null
+        val shift = head[21].toInt() and 0x1F
+        val count = minOf(PSP_START.toLong(), le(head, 8, 8)).toInt() / block
+        val index = readAt(raf, 0x18, 4 * (count + 1)) ?: return null
+        val out = java.io.ByteArrayOutputStream()
+        for (i in 0 until count) {
+            val at = le(index, 4 * i, 4)
+            val from = (at and 0x7FFFFFFF) shl shift
+            val size = (((le(index, 4 * i + 4, 4) and 0x7FFFFFFF) shl shift) - from).coerceIn(0L, 2L * block).toInt()
+            val data = readAt(raf, from, size) ?: return null
+            if (at and 0x80000000L != 0L) {
+                out.write(data, 0, minOf(size, block))
+                continue
+            }
+            val inflater = Inflater(true)
+            try {
+                inflater.setInput(data)
+                val plain = ByteArray(block)
+                var got = 0
+                while (got < block && !inflater.finished()) {
+                    val n = inflater.inflate(plain, got, block - got)
+                    if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+                    got += n
+                }
+                out.write(plain)
+            } finally {
+                inflater.end()
+            }
+        }
+        return out.toByteArray()
+    }
 
     /** What's in a zip, whichever program packed it: the same files come out as different zips on different devices. */
     fun contents(zip: File): Map<String, Long> =
