@@ -277,15 +277,19 @@ class DolphinGames : OwnProgram {
     /** Closes its window, as you would. Only stopped by force if that doesn't work. */
     fun close(process: Process) {
         closing = true
-        runCatching {
-            User32.INSTANCE.EnumWindows({ window: HWND, _ ->
-                val owner = IntByReference()
-                User32.INSTANCE.GetWindowThreadProcessId(window, owner)
-                if (owner.value == process.pid().toInt() && User32.INSTANCE.IsWindowVisible(window)) User32.INSTANCE.PostMessage(window, WinUser.WM_CLOSE, null, null)
-                true
-            }, null)
-        }.onFailure { Timber.w(it, "Couldn't close Dolphin's window") }
-        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+        // Asked more than once: it doesn't listen while it's busy starting
+        for (attempt in 1..6) {
+            runCatching {
+                User32.INSTANCE.EnumWindows({ window: HWND, _ ->
+                    val owner = IntByReference()
+                    User32.INSTANCE.GetWindowThreadProcessId(window, owner)
+                    if (owner.value == process.pid().toInt() && User32.INSTANCE.IsWindowVisible(window)) User32.INSTANCE.PostMessage(window, WinUser.WM_CLOSE, null, null)
+                    true
+                }, null)
+            }.onFailure { Timber.w(it, "Couldn't close Dolphin's window") }
+            if (process.waitFor(3, TimeUnit.SECONDS)) return
+        }
+        if (process.isAlive) {
             Timber.i("Dolphin didn't close by itself")
             process.destroyForcibly()
         }
