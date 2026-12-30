@@ -65,7 +65,7 @@ class RoundTripTest {
         val retroArch =
             RetroArch().apply {
                 testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
-                testArgs = listOf("--max-frames=300")
+                testArgs = listOf("--max-frames=6000") // over a second on any computer, so that play time counts
                 testSeconds = 60
             }
         val sync = Sync(session, client)

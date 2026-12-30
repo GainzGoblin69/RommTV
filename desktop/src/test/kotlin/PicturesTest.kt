@@ -193,7 +193,7 @@ class PicturesTest {
 
                 fun waitFor(what: String, ready: () -> Boolean) {
                     repeat(20) { if (!ready()) wait() }
-                    assertTrue(ready(), what)
+                    assertTrue(ready(), "$what. ${state.ra?.run { "$user $game tab $tab, problem: $problem, ${progress?.achievements}" }}")
                     wait()
                 }
                 waitFor("The profile loads") { state.ra?.profile != null }
