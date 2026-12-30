@@ -11,6 +11,7 @@ class FakeRa {
     /** What was asked, with the fields. */
     val asked = CopyOnWriteArrayList<Map<String, String>>()
     val unlocked = CopyOnWriteArrayList<Int>()
+    val pages = CopyOnWriteArrayList<String>()
 
     fun awards() = asked.filter { it["r"] == "awardachievement" }
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -24,6 +25,7 @@ class FakeRa {
         server.createContext("/") { x ->
             val sent = fields(x.requestURI.rawQuery.orEmpty()) + fields(String(x.requestBody.readBytes()))
             val name = x.requestURI.path.substringAfterLast('/').removeSuffix(".php")
+            pages += name
             val answer = runCatching { if (name == "dorequest") game(sent) else web(name, sent) }.getOrElse { JSONObject().put("Error", "$it") }
             val bytes = answer.toString().toByteArray()
             x.sendResponseHeaders(if (name != "dorequest" && sent["y"] != "web-key") 401 else 200, bytes.size.toLong())

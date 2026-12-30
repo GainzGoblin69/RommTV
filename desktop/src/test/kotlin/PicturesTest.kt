@@ -121,12 +121,21 @@ class PicturesTest {
                 lists = Activity.Lists((4..9).map { Activity.Play(it, 1_000_000L * it) }, listOf(20, 21), listOf(2, 9))
                 installed = setOf(4, 7, 12)
             }
-        ImageComposeScene(1360, 850, Density(1f)) { App(state) }.use { scene ->
+        // Everything the pages do waits here for its turn, so it's one thread's work, as it is in the real window
+        val turns = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val window =
+            object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                    turns.add(block)
+                }
+            }
+        ImageComposeScene(1360, 850, Density(1f), window) { App(state) }.use { scene ->
             var time = 0L
 
             fun wait() =
                 repeat(6) {
                     time += 60_000_000L
+                    while (true) (turns.poll() ?: break).run()
                     scene.render(time)
                     Thread.sleep(50)
                 }
@@ -182,7 +191,8 @@ class PicturesTest {
 
             // The profile: from your name at the top, into a game and back, and through the tabs to a friend
             val before2 = RaWeb.site
-            RaWeb.site = FakeRa().url
+            val ra = FakeRa()
+            RaWeb.site = ra.url
             try {
                 RaAccount.set(RaAccount.Account("Tester", "t", webKey = "web-key"))
                 press(listOf(Key.Escape, Key.PageUp))
@@ -193,7 +203,7 @@ class PicturesTest {
 
                 fun waitFor(what: String, ready: () -> Boolean) {
                     repeat(60) { if (!ready()) wait() }
-                    assertTrue(ready(), "$what. ${state.ra?.run { "$user $game tab $tab, problem: $problem, ${progress?.achievements}" }}")
+                    assertTrue(ready(), "$what. ${state.ra?.run { "$user $game tab $tab, problem: $problem, ${progress?.achievements}" }}, asked ${ra.pages}, " + Thread.getAllStackTraces().values.filter { s -> s.any { "RaWeb" in it.className } }.joinToString { s -> s.take(12).joinToString(" < ") })
                     wait()
                 }
                 waitFor("The profile loads") { state.ra?.profile != null }
