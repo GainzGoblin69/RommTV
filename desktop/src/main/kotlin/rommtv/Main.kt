@@ -22,6 +22,7 @@ import javax.imageio.ImageIO
 fun main(args: Array<String>) {
     Timber.i("RomM TV for Windows ${Version.build} started")
     Dirs.moveOldData()
+    com.swordfish.lemuroid.lib.romm.RaWeb.product = "RomMTV/1.0.${Version.build} (Windows)"
     // For the build's own test of updating: does what the Update button does, with an installer it already has
     args.indexOf("--install-update").takeIf { it >= 0 }?.let {
         Updater.install(File(args[it + 1]))

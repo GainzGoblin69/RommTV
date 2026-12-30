@@ -1,9 +1,7 @@
-package com.swordfish.lemuroid.app.tv.romm
+package com.swordfish.lemuroid.lib.romm
 
-import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -18,19 +16,12 @@ import java.util.TimeZone
  * Blocking calls: run them off the main thread.
  */
 object RaWeb {
-    private const val BASE = "https://retroachievements.org/API/"
+    /** Changed only by the automatic tests. */
+    var site = "https://retroachievements.org"
+
+    /** How this app introduces itself: RetroAchievements asks for a name and a numeric version. */
+    var product = "RomMTV/1.0.0"
     const val MEDIA = "https://media.retroachievements.org"
-
-    private fun keyFile(context: Context) = File(context.applicationContext.filesDir, "ra-web-key.txt")
-
-    fun apiKey(context: Context): String? = runCatching { keyFile(context).readText().trim() }.getOrNull()?.ifBlank { null }
-
-    fun setApiKey(
-        context: Context,
-        key: String?,
-    ) {
-        if (key.isNullOrBlank()) keyFile(context).delete() else keyFile(context).writeText(key.trim())
-    }
 
     class ApiException(message: String) : Exception(message)
 
@@ -40,11 +31,11 @@ object RaWeb {
         vararg params: Pair<String, Any>,
     ): String {
         val query = (listOf("y" to key) + params).joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v.toString(), "UTF-8") }
-        val connection = URL("$BASE$endpoint.php?$query").openConnection() as HttpURLConnection
+        val connection = URL("$site/API/$endpoint.php?$query").openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", RetroAchievementsAccount.product)
+            connection.setRequestProperty("User-Agent", product)
             val code = connection.responseCode
             if (code == 401 || code == 403) throw ApiException("RetroAchievements didn't accept the web API key")
             if (code >= 400) throw ApiException("RetroAchievements answered HTTP $code")

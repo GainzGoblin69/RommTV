@@ -198,7 +198,10 @@ class DolphinGames : OwnProgram {
                     listOf("GFX", "Settings", "InternalResolution", "${picture.scale}"),
                     listOf("GFX", "Settings", "MSAA", if (picture.smooth) "0x00000004" else "0x00000001"),
                     listOf("GFX", "Enhancements", "MaxAnisotropy", if (picture.scale > 2) "4" else "0"),
+                    // Dolphin shows achievements as messages
+                    listOf("Dolphin", "Interface", "OnScreenDisplayMessages", if (RaAccount.current?.enabled == true) "True" else "False"),
                 ) + testSettings
+        change(File(config, "RetroAchievements.ini"), RaAccount.dolphin())
         for ((name, lines) in settings.groupBy { it[0] }) change(File(config, "$name.ini"), lines.map { Triple(it[1], it[2], it[3]) })
         // Without a controller there's no file, and Dolphin uses the keyboard
         file(File(config, "GCPadNew.ini"), if (gc) pads(true, how) else "")
@@ -230,6 +233,8 @@ class DolphinGames : OwnProgram {
             }
         }
         val code = process.waitFor()
+        // Your sign-in doesn't stay in there, readable to anyone
+        if (RaAccount.current != null) change(File(config, "RetroAchievements.ini"), listOf(Triple("Achievements", "ApiToken", "")))
         val seconds = (System.currentTimeMillis() - started) / 1000
         Timber.i("Dolphin closed with $code after ${seconds}s")
         if (code != 0 && !closing) throw RommException(if (seconds < 20) "The game didn't start (code $code)" else "The game stopped unexpectedly (code $code)")
@@ -306,7 +311,6 @@ class DolphinGames : OwnProgram {
                 listOf("Dolphin", "Analytics", "PermissionAsked", "True"),
                 listOf("Dolphin", "AutoUpdate", "UpdateTrack", ""),
                 listOf("Dolphin", "Interface", "ConfirmStop", "False"),
-                listOf("Dolphin", "Interface", "OnScreenDisplayMessages", "False"),
                 listOf("Dolphin", "Interface", "SkipNKitWarning", "True"),
                 listOf("Dolphin", "Display", "Fullscreen", "True"),
                 listOf("Dolphin", "Core", "SlotA", "8"), // a memory card that's a folder with one file for each save

@@ -75,6 +75,7 @@ import com.swordfish.lemuroid.app.tv.settings.TVSettingsActivity
 import com.swordfish.lemuroid.app.utils.games.GameUtils
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.app.tv.romm.apiKey
 import com.swordfish.lemuroid.lib.romm.LeftoverGameFiles
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
 import dagger.android.support.AndroidSupportInjection
@@ -342,7 +343,7 @@ class BigPictureFragment : Fragment() {
                         "popup",
                         me,
                         contracts,
-                        com.swordfish.lemuroid.app.tv.romm.RaWeb.apiKey(context),
+                        com.swordfish.lemuroid.lib.romm.RaWeb.apiKey(context),
                     )
                 }
             val first = news.firstOrNull() ?: return@launch

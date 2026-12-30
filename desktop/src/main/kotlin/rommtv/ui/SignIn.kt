@@ -51,6 +51,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,7 +153,7 @@ fun SignIn(state: AppState) {
 }
 
 @Composable
-fun Field(value: String, hint: String, modifier: Modifier, onChange: (String) -> Unit) {
+fun Field(value: String, hint: String, modifier: Modifier, secret: Boolean = false, onChange: (String) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = RoundedCornerShape(12.dp)
@@ -168,6 +170,7 @@ fun Field(value: String, hint: String, modifier: Modifier, onChange: (String) ->
             singleLine = true,
             cursorBrush = SolidColor(Look.Lime),
             interactionSource = source,
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         )
     }
 }

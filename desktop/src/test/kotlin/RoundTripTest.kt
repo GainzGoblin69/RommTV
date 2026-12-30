@@ -1,3 +1,4 @@
+import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommSession
@@ -12,6 +13,7 @@ import rommtv.Gamepad
 import rommtv.JoyCons
 import rommtv.Library
 import rommtv.Player
+import rommtv.RaAccount
 import rommtv.RetroArch
 import rommtv.SteamPad
 import rommtv.SwitchGames
@@ -118,6 +120,67 @@ class RoundTripTest {
         activity.setFavorite(7, false)
         assertTrue(activity.load().favorites.isEmpty())
         assertEquals("Desk" to 600_000L, activity.history(7).let { it.sessions.single().device to it.totalMillis })
+    }
+
+    /** The real RetroArch, signed in to a stand-in for RetroAchievements, unlocks an achievement in a real game. */
+    @Test
+    fun achievementsUnlock() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm ra é").toFile()
+        val ra = FakeRa()
+        val before = RaWeb.site
+        RaWeb.site = ra.url
+        try {
+            RaAccount.set(null)
+            assertTrue("Invalid user" in runCatching { RaAccount.signIn("tester", "wrong") }.exceptionOrNull()?.message.orEmpty())
+            assertEquals(null, RaAccount.current)
+            RaAccount.signIn(" tester ", "right")
+            assertEquals("Tester", RaAccount.current?.username)
+            assertFalse("ra-token" in File(Dirs.base, "retroachievements.json").readText(), "The sign-in is stored encrypted")
+            RaAccount.load()
+            assertEquals("ra-token", RaAccount.current?.token)
+
+            val server = FakeRomm(counterGame())
+            val session = RommSession().apply { signIn(server.url, "secret", "pc-1") }
+            val client = RommClient(session)
+            val retroArch =
+                RetroArch().apply {
+                    testConfig =
+                        "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\ncheevos_custom_host = \"${ra.url}\"\n"
+                    testArgs = listOf("--max-frames=900")
+                    testSeconds = 60
+                }
+            val player = Player(client, GameFiles(client), retroArch, Sync(session, client))
+            val rom = Library(client).refresh { _, _ -> }.single()
+
+            fun play() = player.play(rom, Consoles.find("gb", "gb")!!, { _, _, _ -> }, { null }).also { println("-> $it") }
+
+            val first = play()
+            File(Dirs.retroArch, "last-run.txt").readLines().filter { "CHEEVOS" in it.uppercase() }.take(40).forEach { println("  RA $it") }
+            println("  asked: " + ra.asked.map { it["r"] })
+            assertEquals(listOf("101" to "0"), ra.awards().map { it["a"] to it["h"] }, "One unlock, in softcore")
+            assertEquals(mapOf(101 to "First Steps"), player.unlocked)
+            assertTrue("You earned an achievement: First Steps." in first, first)
+            assertEquals(setOf(101), RaAccount.unlocked(55), "RetroAchievements' own notices don't count")
+            val config = File(Dirs.retroArch, "retroarch.cfg").readText()
+            assertFalse("ra-token" in config || "cheevos_username = \"Tester\"" in config, "The sign-in doesn't stay in RetroArch's settings")
+            assertFalse(File(Dirs.retroArch, "rommtv.cfg").exists())
+
+            assertFalse("earned" in play(), "Not twice")
+            ra.unlocked.clear()
+            RaAccount.set(RaAccount.current!!.copy(hardcore = true))
+            play()
+            assertEquals("1", ra.awards().last()["h"], "Hardcore when you chose it")
+            val asked = ra.asked.size
+            RaAccount.set(RaAccount.current!!.copy(enabled = false))
+            play()
+            assertEquals(asked, ra.asked.size, "Turned off: RetroAchievements isn't asked anything")
+            RaAccount.set(RaAccount.current!!.copy(enabled = true, token = "old"))
+            assertTrue("didn't accept your sign-in" in play())
+        } finally {
+            RaAccount.set(null)
+            RaWeb.site = before
+        }
     }
 
     /** A Game Boy program that writes 0x77 to its save once any of A, B, Select or Start is pressed. */

@@ -13,6 +13,9 @@ class RetroArch {
     private val cores get() = File(root, "cores").apply { mkdirs() }
     val system get() = File(root, "system").apply { mkdirs() }
 
+    /** What was earned in the last game. */
+    var achievements: RaAccount.Session? = null
+
     /** Only the automatic test sets these: extra settings and options, so it runs without a graphics card. */
     var testConfig = ""
     var testArgs = emptyList<String>()
@@ -133,7 +136,7 @@ class RetroArch {
             block_sram_overwrite = "false"
             autosave_interval = "10"
             savestate_auto_load = "false"
-            """.trimIndent() + "\n" + testConfig,
+            """.trimIndent() + "\n" + RaAccount.retroArch() + testConfig,
         )
         val log = File(root, "last-run.txt").apply { delete() }
         val command =
@@ -149,6 +152,9 @@ class RetroArch {
             throw RommException("RetroArch didn't close. Its log:\n" + runCatching { log.readText().takeLast(6000) }.getOrDefault("none"))
         }
         val code = process.waitFor()
+        overrides.delete()
+        runCatching { RaAccount.forget(config) }
+        achievements = RaAccount.session(log)
         Timber.i("RetroArch closed with $code after ${(System.currentTimeMillis() - started) / 1000}s")
         if (code != 0) {
             val why = runCatching { log.readLines().lastOrNull { "[ERROR]" in it }?.substringAfter("[ERROR]")?.trim() }.getOrNull()

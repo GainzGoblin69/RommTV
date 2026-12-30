@@ -46,10 +46,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSession
 import kotlinx.coroutines.delay
 import rommtv.Gamepad
+import rommtv.RaAccount
 import rommtv.Settings
 import rommtv.Sounds
 import rommtv.Version
@@ -62,10 +64,10 @@ fun App(state: AppState) {
     val tabButton = remember { FocusRequester() }
     var selected by remember { mutableStateOf(false) }
     if (state.signedIn) {
-        LaunchedEffect(state.tab, state.console?.name, state.open == null) {
+        LaunchedEffect(state.tab, state.console?.name, state.open == null, state.ra == null) {
             // What was selected left with the old page. The new one may pick something itself (see returnHere)
             delay(120)
-            if (!selected && state.open == null && state.conflict == null) {
+            if (!selected && state.open == null && state.ra == null && state.conflict == null) {
                 state.returning = null
                 runCatching { tabButton.requestFocus() }
             }
@@ -110,7 +112,7 @@ fun App(state: AppState) {
             if (down) {
                 Sounds.navigated()
                 // Nothing selected, for whatever reason: start from the tab's button
-                if (!selected && state.signedIn && state.open == null && state.conflict == null) runCatching { tabButton.requestFocus() }
+                if (!selected && state.signedIn && state.open == null && state.ra == null && state.conflict == null) runCatching { tabButton.requestFocus() }
                 if (!focus.moveFocus(direction) && direction == FocusDirection.Down) focus.moveFocus(FocusDirection.Next)
             }
             true
@@ -122,7 +124,10 @@ fun App(state: AppState) {
             val open = state.open
             // Remembers where each page was scrolled to while you look at a game
             val places = rememberSaveableStateHolder()
-            if (open != null) {
+            val ra = state.ra
+            if (ra != null) {
+                RaPage(state, ra)
+            } else if (open != null) {
                 GamePage(state, open)
             } else {
                 Backdrop(state, state.backdrop ?: state.lists.recent.firstNotNullOfOrNull { state.rom(it.romId) })
@@ -141,7 +146,7 @@ fun App(state: AppState) {
                     }
                 }
             }
-            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null)
+            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null)
         }
         if (state.conflict != null) SaveChoice(state)
     }
@@ -202,6 +207,14 @@ private fun TopBar(state: AppState, button: FocusRequester) {
             overflow = TextOverflow.Ellipsis,
         )
         if (state.update != null && state.updating.isEmpty()) Pill("Update to build ${state.update}", color = Look.Green) { state.installUpdate() }
+        RaAccount.current?.let { account ->
+            Selectable(color = Color.Transparent, onClick = { state.openRa() }) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                    Badge(state, "${RaWeb.MEDIA}/UserPic/${account.username}.png", 30)
+                    Text(account.username, color = Look.Words, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
     }
 }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.composed
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import coil.compose.AsyncImage
+import com.swordfish.lemuroid.lib.romm.RaWeb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

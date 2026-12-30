@@ -59,6 +59,7 @@ import com.swordfish.lemuroid.lib.library.CoreID
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.RetroAchievements
 import kotlinx.coroutines.Dispatchers

@@ -27,6 +27,10 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
     var ran = false
         private set
 
+    /** The achievements earned in the last game: RetroAchievements' id and the title. */
+    var unlocked = emptyMap<Int, String>()
+        private set
+
     fun play(
         rom: RommRom,
         console: Console,
@@ -37,6 +41,8 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         pick: RommSave? = null,
     ): String {
         ran = false
+        unlocked = emptyMap()
+        retroArch.achievements = null
         val own = own(console)
         own?.ensure(rom, onStep) ?: retroArch.ensure(console, onStep)
         if (console.bios) bios(rom)
@@ -104,7 +110,13 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                     "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
                 },
             )
-        return listOfNotNull(problem?.message?.let { "$it." }, joyCons, own?.note, synced ?: note).joinToString(" ")
+        val session = retroArch.achievements
+        unlocked = session?.unlocks.orEmpty()
+        val earned =
+            unlocked.values.toList().let { names ->
+                if (names.isEmpty()) null else "You earned ${if (names.size == 1) "an achievement" else "${names.size} achievements"}: ${names.take(4).joinToString(", ")}${if (names.size > 4) " and more" else ""}."
+            }
+        return listOfNotNull(problem?.message?.let { "$it." }, earned, session?.problem?.let { "$it." }, joyCons, own?.note, synced ?: note).joinToString(" ")
     }
 
     /** Sends saves that didn't make it earlier. Returns how many games are still waiting. */

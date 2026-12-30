@@ -26,6 +26,7 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
     override fun onCreate() {
         super.onCreate()
         com.swordfish.lemuroid.lib.romm.Device.init(this)
+        com.swordfish.lemuroid.lib.romm.RaWeb.product = com.swordfish.lemuroid.app.tv.romm.RetroAchievementsAccount.product
 
         val initializeComponent =
             if (isMainProcess()) {

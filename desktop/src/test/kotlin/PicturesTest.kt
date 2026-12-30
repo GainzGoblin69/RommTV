@@ -13,6 +13,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
 import com.sun.net.httpserver.HttpServer
+import com.swordfish.lemuroid.lib.romm.RaWeb
+import com.swordfish.lemuroid.lib.romm.RommAchievement
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommRomDetail
 import com.swordfish.lemuroid.lib.romm.RommSave
@@ -27,6 +29,7 @@ import rommtv.Dirs
 import rommtv.GameFiles
 import rommtv.Gamepad
 import rommtv.LastSpot
+import rommtv.RaAccount
 import rommtv.ui.App
 import rommtv.ui.AppState
 import rommtv.ui.GamePage
@@ -176,6 +179,44 @@ class PicturesTest {
             // The shoulder buttons work from a game's page too
             press(listOf(Key.PageDown, Key.PageDown, Key.DirectionDown, Key.Enter))
             assertTrue(state.console != null, "From a game's page to Platforms, two tabs on")
+
+            // The profile: from your name at the top, into a game and back, and through the tabs to a friend
+            val before2 = RaWeb.site
+            RaWeb.site = FakeRa().url
+            try {
+                RaAccount.set(RaAccount.Account("Tester", "t", webKey = "web-key"))
+                press(listOf(Key.Escape, Key.PageUp))
+                assertTrue(state.tab == Tab.HOME)
+                wait()
+                press(List(5) { Key.DirectionRight } + Key.Enter)
+                assertTrue(state.ra != null, "Your name opens your profile")
+
+                fun waitFor(what: String, ready: () -> Boolean) {
+                    repeat(20) { if (!ready()) wait() }
+                    assertTrue(ready(), what)
+                    wait()
+                }
+                waitFor("The profile loads") { state.ra?.profile != null }
+                press(listOf(Key.DirectionDown, Key.DirectionDown, Key.Enter))
+                assertTrue(state.ra?.game == 56, "The second game opens: ${state.ra?.game}")
+                waitFor("The game loads") { state.ra?.progress?.achievements?.size == 3 }
+                press(listOf(Key.DirectionRight, Key.Enter))
+                waitFor("Its leaderboards load") { state.ra?.boards?.size == 1 }
+                press(listOf(Key.Escape))
+                assertTrue(state.ra?.game == null && state.ra?.profile != null, "Back on the profile")
+                press(listOf(Key.Enter))
+                assertTrue(state.ra?.game == 56, "The game you came from is still selected")
+                press(listOf(Key.Escape, Key.DirectionUp, Key.DirectionUp))
+                press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight, Key.Enter))
+                waitFor("Friends load") { state.ra?.friends?.size == 2 }
+                press(listOf(Key.DirectionDown, Key.Enter))
+                assertTrue(state.ra?.user == "Friendly", "A friend's profile opens: tab ${state.ra?.tab}, ${state.ra?.user}")
+                press(listOf(Key.Escape, Key.Escape))
+                assertTrue(state.ra == null, "And out again")
+            } finally {
+                RaAccount.set(null)
+                RaWeb.site = before2
+            }
         }
     }
 
@@ -273,6 +314,30 @@ class PicturesTest {
         picture("9a-ds", page = { GamePage(it, ds, detail to history, startScreens = true) })
         val threeDs = RommRom(93, 1, "3ds", "3ds", "Test 3DS game", "t.3ds", 1_800_000_000L, null, null, emptyList())
         picture("9a-3ds", page = { GamePage(it, threeDs, detail to history, startGraphics = true) })
+        val achievements =
+            listOf("First Steps" to "Finish World 1", "Moon Shot" to "Reach the moon without losing a life", "Collector" to "Find every hidden room in the whole game, including the ones behind the waterfall", "Speedy" to "Finish World 1 in under two minutes")
+                .mapIndexed { i, (title, text) -> RommAchievement(101 + i, "b$i", title, text, 5 * (i + 1), "http://127.0.0.1:${server.address.port}/$i.jpg", "http://127.0.0.1:${server.address.port}/${i + 5}.jpg", null, null, i, 100, if (i == 0) "progression" else null) }
+        val before = RaWeb.site
+        RaWeb.site = FakeRa().url
+        val withRa = detail.copy(raId = 55, achievements = achievements, screenshots = emptyList())
+        picture("9c-achievements", page = { GamePage(it, roms[4], withRa to history) }) { unlocked = mapOf(4 to setOf(101, 104)) }
+        picture("9d-ra-signin") { openRa() }
+        RaAccount.set(RaAccount.Account("Tester", "t"))
+        picture("9e-ra-key") { openRa() }
+        RaAccount.set(RaAccount.Account("Tester", "t", webKey = "web-key"))
+        picture("9f-home") { }
+        picture("9g-profile") { openRa() }
+        picture("9h-friends") {
+            openRa()
+            ra!!.tab = 3
+        }
+        picture("9i-account") {
+            openRa()
+            ra!!.tab = 4
+        }
+        picture("9j-game") { openRa(game = 55) }
+        RaAccount.set(null)
+        RaWeb.site = before
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }

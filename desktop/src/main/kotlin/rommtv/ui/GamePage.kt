@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swordfish.lemuroid.lib.romm.RaWeb
+import com.swordfish.lemuroid.lib.romm.RommAchievement
 import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommRomDetail
@@ -57,6 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import rommtv.Activity
 import rommtv.DolphinGames
+import rommtv.RaAccount
 import rommtv.Screens
 import rommtv.Sharpness
 import rommtv.SwitchGames
@@ -84,6 +89,14 @@ fun GamePage(
     var picking by remember(rom.id) { mutableStateOf(startPicking) }
     var picture by remember(rom.id) { mutableStateOf<Int?>(null) }
     val busy = state.busyWith == rom.id
+    var badge by remember(rom.id) { mutableStateOf<RommAchievement?>(null) }
+    // The achievement looked at last, selected again when its card closes
+    var looked by remember(rom.id) { mutableStateOf<RommAchievement?>(null) }
+    val lookedAt = remember { FocusRequester() }
+    var earned by remember(rom.id) { mutableStateOf(emptyMap<String, String>()) }
+    var unlocked by remember(rom.id) { mutableStateOf(emptySet<Int>()) }
+    var earnedFirst by remember(rom.id) { mutableStateOf(false) }
+    val account = RaAccount.current
     val console = consoleOf(rom)
     var graphics by remember(rom.id) { mutableStateOf(startGraphics) }
     var preset by remember(rom.id) { mutableStateOf(SwitchGames.preset(rom.id)) }
@@ -103,6 +116,16 @@ fun GamePage(
         withContext(Dispatchers.IO) { runCatching { state.activity.history(rom.id) } }.onSuccess { history = it }
     }
     val info = detail
+    LaunchedEffect(info?.raId, account?.username, state.raFresh) {
+        val raId = info?.raId ?: return@LaunchedEffect
+        if (preview != null || info.achievements.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { state.client.earnedAchievements(raId) } }.onSuccess { earned = it }
+        withContext(Dispatchers.IO) { RaAccount.unlocked(raId) }?.let { unlocked = it }
+    }
+    LaunchedEffect(badge) { if (badge == null && looked != null) runCatching { lookedAt.requestFocus() } }
+
+    // Any of these can be the first to know
+    fun isEarned(a: RommAchievement) = a.badgeId in earned || a.raId in unlocked || a.raId in state.unlocked[rom.id].orEmpty()
     val shots = remember(info) { info?.screenshots.orEmpty().map { state.client.imageCandidates(it) } }
     var shot by remember(rom.id) { mutableStateOf(0) }
     LaunchedEffect(shots) {
@@ -120,9 +143,10 @@ fun GamePage(
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             // Back closes the picture or the list of saves first
-            if (e.key == Key.Escape && overlay) {
+            if (e.key == Key.Escape && (overlay || badge != null)) {
                 if (e.type == KeyEventType.KeyDown) {
                     picking = false
+                    badge = null
                     graphics = false
                     framing = false
                     arranging = false
@@ -209,6 +233,13 @@ fun GamePage(
                         played?.sessions?.firstOrNull()?.let { "Last played ${ago(it.at)}" } ?: "Counts every device",
                         card,
                     )
+                    val total = info.achievements.size
+                    Card(
+                        "ACHIEVEMENTS",
+                        if (total == 0) "None for this game" else "${info.achievements.count { isEarned(it) }} of $total earned",
+                        if (total > 0 && account == null) "Sign in under Settings to earn them" else "RetroAchievements",
+                        card,
+                    )
                     Card("SAVES IN ROMM", if (info.saves.isEmpty()) "None yet" else "${info.saves.size} save" + (if (info.saves.size == 1) "" else "s"), info.saves.firstOrNull()?.let { "Newest ${when_(it.updatedAt)}" } ?: "They upload after you play", card)
                     Card("ON THIS PC", if (installed) "Downloaded" else "Downloads when you play", size(info.sizeBytes), card)
                 }
@@ -218,6 +249,39 @@ fun GamePage(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(shots) { i, urls ->
                         Selectable(Modifier.width(320.dp).height(180.dp), line = Look.Line, onClick = { picture = i }) { Picture(state.session, urls, Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+            val achievements = info?.achievements.orEmpty()
+            if (achievements.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Heading("ACHIEVEMENTS  ·  ${achievements.count { isEarned(it) }} OF ${achievements.size}")
+                    Spacer(Modifier.weight(1f))
+                    Pill(if (earnedFirst) "Earned first ✓" else "Earned first") { earnedFirst = !earnedFirst }
+                    if (account == null) Pill("Sign in to earn these") { state.openRa() } else info?.raId?.let { id -> Pill("Leaderboards and more") { state.openRa(game = id) } }
+                }
+                val ordered = if (earnedFirst) achievements.sortedByDescending { isEarned(it) } else achievements
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (row in ordered.chunked(3)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+                            for (a in row) {
+                                val on = isEarned(a)
+                                Selectable(Modifier.weight(1f).fillMaxHeight().then(if (a == looked) Modifier.focusRequester(lookedAt) else Modifier), line = Look.Line, onClick = {
+                                    looked = a
+                                    badge = a
+                                }) {
+                                    Row(Modifier.fillMaxWidth().padding(14.dp).alpha(if (on) 1f else 0.6f), Arrangement.spacedBy(12.dp)) {
+                                        Picture(state.session, badgeUrls(state, a, on), Modifier.size(52.dp).clip(RoundedCornerShape(6.dp)))
+                                        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                                            Text(a.title, color = Look.Words, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
+                                            Text((if (on) "Earned" else "Locked") + "  ·  ${a.points} points", color = if (on) Look.Lime else Look.Quiet, fontSize = 13.sp)
+                                            Text(a.description, color = Look.Quiet, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             }
@@ -293,9 +357,40 @@ fun GamePage(
                 holding = false
             }
         }
+        badge?.let { a ->
+            val on = isEarned(a)
+            val close = remember { FocusRequester() }
+            LaunchedEffect(a) { runCatching { close.requestFocus() } }
+            Shade({ badge = null }) {
+                Column(Modifier.width(620.dp).clip(RoundedCornerShape(18.dp)).background(Look.Panel).padding(28.dp), Arrangement.spacedBy(16.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Picture(state.session, badgeUrls(state, a, on), Modifier.size(112.dp).clip(RoundedCornerShape(10.dp)))
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+                            Text(a.title, color = Look.Words, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+                            Text(if (on) "Earned" + (earned[a.badgeId]?.let { " on ${RaWeb.prettyDate(it)}" } ?: "") else "Locked", color = if (on) Look.Lime else Look.Quiet, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                listOfNotNull(
+                                    "${a.points} points",
+                                    a.type?.ifBlank { null }?.replace('_', ' ')?.replaceFirstChar(Char::uppercase),
+                                    a.numAwarded.takeIf { it > 0 }?.let { "Earned by $it players" },
+                                ).joinToString("  ·  "),
+                                color = Look.Quiet,
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
+                    Text(a.description, color = Look.Words, fontSize = 16.sp, lineHeight = 23.sp)
+                    Pill("Close", Modifier.focusRequester(close)) { badge = null }
+                }
+            }
+        }
         picture?.let { i -> FullPicture(state, shots, i, { picture = it }, { picture = null }) }
     }
 }
+
+private fun badgeUrls(state: AppState, a: RommAchievement, on: Boolean): List<String> =
+    if (on) listOfNotNull(a.badgeUrl) + state.client.imageCandidates(a.badgePath)
+    else listOfNotNull(a.badgeUrlLock) + state.client.imageCandidates(a.badgePathLock) + listOfNotNull(a.badgeUrl)
 
 @Composable
 private fun Card(label: String, value: String, note: String, modifier: Modifier) =

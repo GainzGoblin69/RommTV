@@ -55,6 +55,7 @@ import rommtv.Dirs
 import rommtv.Gamepad
 import rommtv.JoyCons
 import rommtv.LastSpot
+import rommtv.RaAccount
 import rommtv.Settings
 import rommtv.Version
 import java.awt.Desktop
@@ -339,6 +340,11 @@ fun SettingsPage(state: AppState) {
                     }
                 }
             },
+            Setting(
+                "RetroAchievements",
+                RaAccount.current?.let { it.username + (if (!it.enabled) ", off" else if (it.hardcore) ", hardcore" else "") } ?: "Not signed in",
+                "Earn achievements while you play, and see your profile.",
+            ) { state.openRa() },
             Setting("Sync library", state.note.ifBlank { "${state.roms.size} games" }, "Looks for new games on your RomM server.") { state.scope.launch { state.refresh() } },
             Setting("Full screen", if (Settings.fullScreen) "On" else "Off", "Also the F11 key.") { Settings.fullScreen = !Settings.fullScreen },
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },

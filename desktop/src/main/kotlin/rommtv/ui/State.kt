@@ -22,6 +22,7 @@ import rommtv.Front
 import rommtv.GameFiles
 import rommtv.Library
 import rommtv.Player
+import rommtv.RaAccount
 import rommtv.RetroArch
 import rommtv.Sync
 import rommtv.Updater
@@ -49,6 +50,19 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     var leftovers by mutableStateOf(emptyList<GameFiles.Leftover>())
     var note by mutableStateOf("")
     var open by mutableStateOf<RommRom?>(null)
+
+    /** The RetroAchievements page that's open, over everything else. */
+    var ra by mutableStateOf<RaPlace?>(null)
+
+    /** Achievements earned in games played since the app opened, by RomM game: shown before RomM knows about them. */
+    var unlocked by mutableStateOf(emptyMap<Int, Set<Int>>())
+
+    /** Goes up when RomM has caught up with your achievements. */
+    var raFresh by mutableStateOf(0)
+
+    fun openRa(user: String? = null, game: Int? = null) {
+        ra = RaPlace(user, game, ra)
+    }
 
     /** The game whose page was just closed: selected again on the page behind it. */
     var returning: Int? = null
@@ -208,7 +222,14 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
                     }
                 }
             results = results + (rom.id to result)
+            if (player.unlocked.isNotEmpty()) unlocked = unlocked + (rom.id to unlocked[rom.id].orEmpty() + player.unlocked.keys)
             busyWith = null
+            if (player.ran && RaAccount.current?.enabled == true) {
+                launch {
+                    withContext(Dispatchers.IO) { runCatching { client.refreshRetroAchievements() } }.onFailure { Timber.w(it, "RomM couldn't get your achievements") }
+                    raFresh++
+                }
+            }
             if (player.ran) {
                 launch {
                     withContext(Dispatchers.IO) { Front.take() }
@@ -253,6 +274,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         val choosing = conflict
         when {
             choosing != null -> choosing.complete(null)
+            ra != null -> ra = ra?.from
             open != null -> close()
             console != null -> {
                 leaving = console
@@ -264,6 +286,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
 
     fun go(to: Tab) {
         returning = null
+        ra = null
         open = null
         console = null
         tab = to
