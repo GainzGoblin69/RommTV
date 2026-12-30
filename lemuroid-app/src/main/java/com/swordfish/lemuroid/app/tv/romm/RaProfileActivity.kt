@@ -1583,7 +1583,7 @@ class RaProfileActivity : ComponentActivity() {
                             if (a.earned != null) {
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text("✓", color = Lime, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                    Text(RaWeb.prettyDate(a.earned), color = Lime, fontSize = 11.sp)
+                                    Text(RaWeb.prettyDate(a.earned.orEmpty()), color = Lime, fontSize = 11.sp)
                                 }
                             }
                         }

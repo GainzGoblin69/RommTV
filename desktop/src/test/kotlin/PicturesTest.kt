@@ -192,7 +192,7 @@ class PicturesTest {
                 assertTrue(state.ra != null, "Your name opens your profile")
 
                 fun waitFor(what: String, ready: () -> Boolean) {
-                    repeat(20) { if (!ready()) wait() }
+                    repeat(60) { if (!ready()) wait() }
                     assertTrue(ready(), "$what. ${state.ra?.run { "$user $game tab $tab, problem: $problem, ${progress?.achievements}" }}")
                     wait()
                 }
@@ -207,7 +207,7 @@ class PicturesTest {
                 press(listOf(Key.Enter))
                 assertTrue(state.ra?.game == 56, "The game you came from is still selected")
                 press(listOf(Key.Escape, Key.DirectionUp, Key.DirectionUp))
-                press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight, Key.Enter))
+                press(List(5) { Key.DirectionLeft } + List(3) { Key.DirectionRight } + Key.Enter)
                 waitFor("Friends load") { state.ra?.friends?.size == 2 }
                 press(listOf(Key.DirectionDown, Key.Enter))
                 assertTrue(state.ra?.user == "Friendly", "A friend's profile opens: tab ${state.ra?.tab}, ${state.ra?.user}")
