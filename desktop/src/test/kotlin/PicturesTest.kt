@@ -27,7 +27,11 @@ import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.GameFiles
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
+import com.swordfish.lemuroid.lib.romm.Contracts
 import rommtv.Gamepad
+import rommtv.ui.ContractView
 import rommtv.LastSpot
 import rommtv.RaAccount
 import rommtv.ui.App
@@ -217,7 +221,7 @@ class PicturesTest {
                 press(listOf(Key.Enter))
                 assertTrue(state.ra?.game == 56, "The game you came from is still selected")
                 press(listOf(Key.Escape, Key.DirectionUp, Key.DirectionUp))
-                press(List(5) { Key.DirectionLeft } + List(3) { Key.DirectionRight } + Key.Enter)
+                press(List(6) { Key.DirectionLeft } + List(4) { Key.DirectionRight } + Key.Enter)
                 waitFor("Friends load") { state.ra?.friends?.size == 2 }
                 press(listOf(Key.DirectionDown, Key.Enter))
                 assertTrue(state.ra?.user == "Friendly", "A friend's profile opens: tab ${state.ra?.tab}, ${state.ra?.user}")
@@ -237,6 +241,12 @@ class PicturesTest {
         server.executor = Executors.newCachedThreadPool()
         server.createContext("/") { x ->
             val path = x.requestURI.path
+            if (path == "/api/collections" || path.endsWith("/notes")) {
+                val answer = (if (path.endsWith("/notes")) contractNotes(path) else contractCollections("http://127.0.0.1:${server.address.port}")).toByteArray()
+                x.sendResponseHeaders(200, answer.size.toLong())
+                x.responseBody.use { it.write(answer) }
+                return@createContext
+            }
             val icon = path.endsWith(".svg")
             val bytes =
                 if (icon) {
@@ -261,6 +271,8 @@ class PicturesTest {
             }
         val now = System.currentTimeMillis()
         LastSpot.file(4).writeBytes(art(9, 960, 540))
+        Contracts.romm = { RommClient(session) }
+        Contracts.folder = { Dirs.base }
         val lists = Activity.Lists((4..14).map { Activity.Play(it, now - it * 3_000_000L) }, (40..52).toList(), listOf(2, 9, 17, 23))
         val detail =
             RommRomDetail(
@@ -340,19 +352,66 @@ class PicturesTest {
         picture("9g-profile") { openRa() }
         picture("9h-friends") {
             openRa()
-            ra!!.tab = 3
+            ra!!.tab = 4
         }
         picture("9i-account") {
             openRa()
-            ra!!.tab = 4
+            ra!!.tab = 5
         }
         picture("9j-game") { openRa(game = 55) }
+        picture("9k-contracts") {
+            openRa()
+            ra!!.tab = 3
+        }
+        val contract = kotlinx.coroutines.runBlocking { Contracts.fetch() }
+        println("Contracts: ${contract.map { it.game + " " + it.started }}")
+        picture("9l-contract") { openContracts(ContractView.One(contract.first { it.started })) }
+        picture("9m-invited") { openContracts(ContractView.One(contract.first { it.pending })) }
+        picture("9n-new-people") { openContracts(ContractView.New("Friendly")) }
+        picture("9o-new-time") {
+            openContracts(ContractView.New("Friendly"))
+            ra!!.draft.step = 2
+            ra!!.draft.custom = true
+        }
+        picture("9p-new-payout") {
+            openContracts(ContractView.New("Friendly"))
+            ra!!.draft.rom = roms[4]
+            ra!!.draft.step = 3
+        }
+        picture("9q-game-contract", page = { GamePage(it, roms[4], withRa to history) }) { news = null }
+        picture("9r-news") { news = com.swordfish.lemuroid.lib.romm.ContractNews.Notice("k", 50, "Friendly challenged you to a contract", "Star Courier for 1 week. Payout: Loser buys a pitcher. Open it to accept or decline.") }
+        val over = contract.first { it.started }
+        val lines = listOf(rommtv.Receipt.Line(over, listOf(Contracts.Standing("Tester", 9, 12, "milestones", 1L, ""), Contracts.Standing("Friendly", 6, 12, "milestones", 1L, ""))))
+        ImageIO.write(rommtv.Receipt.draw(lines, "Tester", "https://romm.example.com"), "png", File("build/pictures/9s-receipt.png"))
+        rommtv.Settings.setText("johnny:url", "https://music.example.com/johnny/")
+        picture("9t-panel", page = { state ->
+            androidx.compose.foundation.layout.Box(Modifier.width(400.dp).fillMaxSize()) {
+                rommtv.ui.PanelContent(state, rommtv.ui.Panel(roms[4], true, rommtv.Front.Screen(java.awt.Rectangle(0, 0, 1360, 850), 1.0), rommtv.Guide("Turbo Fox", "gba", 4)))
+            }
+        })
+        picture("9u-music") { music = true }
         RaAccount.set(null)
         RaWeb.site = before
         picture("9b-choice") { conflict = CompletableDeferred() }
         server.stop(0)
     }
 }
+
+/** Two contracts: one running, and one waiting for your answer. */
+private fun contractCollections(server: String): String {
+    fun one(id: Int, creator: String, other: String, rom: Int, game: String, reward: String, days: Int): org.json.JSONObject {
+        val terms =
+            org.json.JSONObject().put("v", 2).put("creator", creator).put("players", org.json.JSONArray(listOf(creator, other))).put("romId", rom).put("raGameId", 55).put("game", game).put("platform", "Game Boy Advance")
+                .put("cover", "$server/cover$rom.jpg").put("created", System.currentTimeMillis() - 3 * 86_400_000L).put("duration", days * 86_400_000L).put("reward", reward)
+                .put("starting", org.json.JSONObject().put("tester", org.json.JSONObject().put("earned", 1).put("total", 3).put("points", 5).put("totalPoints", 30)).put("friendly", org.json.JSONObject().put("earned", 0).put("total", 3).put("points", 0).put("totalPoints", 30)))
+        return org.json.JSONObject().put("id", id).put("name", "Contract").put("owner_username", "me").put("rom_ids", org.json.JSONArray()).put("description", "Summary [romm-tv-contract]$terms")
+    }
+    return org.json.JSONArray(listOf(one(50, "Tester", "Friendly", 4, "Turbo Fox", "Loser buys a pitcher", 14), one(51, "Friendly", "Tester", 9, "Star Courier", "Loser buys the next round", 7))).toString()
+}
+
+private fun contractNotes(path: String): String =
+    if ("/4/" !in path) "[]"
+    else org.json.JSONArray(listOf(org.json.JSONObject().put("id", 1).put("title", "").put("username", "x").put("created_at", java.time.Instant.now().minusSeconds(4 * 86_400).toString()).put("content", "Accepted [romm-tv-contract]" + org.json.JSONObject().put("contract", 50).put("user", "Friendly").put("answer", "accept")))).toString()
 
 /** Colored the way RomM's icons are: by a style sheet inside the file. */
 private const val STAND_IN =

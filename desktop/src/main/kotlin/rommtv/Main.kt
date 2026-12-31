@@ -13,6 +13,7 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
 import rommtv.ui.App
 import rommtv.ui.AppState
+import rommtv.ui.PanelWindow
 import timber.log.Timber
 import java.awt.Rectangle
 import java.awt.Robot
@@ -23,6 +24,8 @@ fun main(args: Array<String>) {
     Timber.i("RomM TV for Windows ${Version.build} started")
     Dirs.moveOldData()
     com.swordfish.lemuroid.lib.romm.RaWeb.product = "RomMTV/1.0.${Version.build} (Windows)"
+    com.swordfish.lemuroid.lib.romm.Contracts.romm = { com.swordfish.lemuroid.lib.romm.RommClient(com.swordfish.lemuroid.lib.romm.RommSession()) }
+    com.swordfish.lemuroid.lib.romm.Contracts.folder = { Dirs.base }
     // For the build's own test of updating: does what the Update button does, with an installer it already has
     args.indexOf("--install-update").takeIf { it >= 0 }?.let {
         Updater.install(File(args[it + 1]))
@@ -30,6 +33,7 @@ fun main(args: Array<String>) {
     }
     Gamepad.start()
     Sounds.load()
+    Shortcut.listen()
     if (args.none { it == "--picture" || it == "--front-test" }) JoyCons.open()
     // The build checks the packaged app really opens: it takes a picture of itself and closes
     // Also for the build: another program's window opens in front and closes, as a game's does
@@ -41,6 +45,8 @@ fun main(args: Array<String>) {
         val state =
             remember {
                 AppState(scope, quit = ::exitApplication).also {
+                    Shortcut.onPress = it::togglePanel
+                    Gamepad.onPanel = it::togglePanel
                     if (it.signedIn) it.load()
                     if (picture == null) it.watchForUpdates()
                 }
@@ -58,6 +64,12 @@ fun main(args: Array<String>) {
                 windowState.placement = if (Settings.fullScreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
             }
             App(state)
+            // Music while the menus are what you're looking at
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(focused, state.busyWith != null && Gamepad.playing, state.signedIn) {
+                delay(700)
+                if (focused && state.signedIn && !Gamepad.playing && picture == null) MenuMusic.resume() else MenuMusic.pause()
+            }
             if (picture != null) {
                 LaunchedEffect(Unit) {
                     delay(8000)
@@ -66,5 +78,6 @@ fun main(args: Array<String>) {
                 }
             }
         }
+        state.panel?.let { PanelWindow(state, it) }
     }
 }

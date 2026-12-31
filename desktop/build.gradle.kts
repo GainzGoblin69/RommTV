@@ -18,7 +18,7 @@ sourceSets {
 }
 
 val copyShared by tasks.registering(Sync::class) {
-    from(shared) { include("com/swordfish/lemuroid/lib/romm/RommClient.kt", "com/swordfish/lemuroid/lib/romm/RommDisc.kt", "com/swordfish/lemuroid/lib/romm/RommExtras.kt", "com/swordfish/lemuroid/lib/romm/RommStates.kt", "com/swordfish/lemuroid/lib/romm/RaWeb.kt") }
+    from(shared) { include("com/swordfish/lemuroid/lib/romm/RommClient.kt", "com/swordfish/lemuroid/lib/romm/RommDisc.kt", "com/swordfish/lemuroid/lib/romm/RommExtras.kt", "com/swordfish/lemuroid/lib/romm/RommStates.kt", "com/swordfish/lemuroid/lib/romm/RaWeb.kt", "com/swordfish/lemuroid/lib/romm/Contracts.kt", "com/swordfish/lemuroid/lib/romm/ContractNews.kt", "com/swordfish/lemuroid/lib/romm/GuideFinder.kt") }
     into(layout.buildDirectory.dir("shared"))
 }
 
@@ -38,6 +38,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("net.java.dev.jna:jna-platform:5.15.0")
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.2")

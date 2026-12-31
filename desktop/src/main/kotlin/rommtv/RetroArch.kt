@@ -139,6 +139,7 @@ class RetroArch {
             save_file_compression = "false"
             block_sram_overwrite = "false"
             autosave_interval = "10"
+            pause_nonactive = "true"
             savestate_auto_load = "$resume"
             savestate_auto_save = "${States.supports(console) && Settings.continuePlaying && !States.hardcore()}"
             sort_savestates_enable = "false"

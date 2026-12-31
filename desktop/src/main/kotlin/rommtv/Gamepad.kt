@@ -43,6 +43,59 @@ object Gamepad {
     /** Start + Select held for a second, for games that can't be asked to look for that themselves. */
     val wantsOut get() = leavingSince.let { it != 0L && System.currentTimeMillis() - it >= 1000 }
 
+    /** How far the right stick is pushed up (1) or down (-1): scrolls the guide. */
+    @Volatile
+    var rightStick = 0f
+        private set
+
+    /** Select + Y was held for half a second. */
+    @Volatile
+    var onPanel: () -> Unit = {}
+    private var panelSince = 0L
+
+    private interface Shared : com.sun.jna.win32.StdCallLibrary {
+        @Suppress("FunctionName")
+        fun OpenFileMappingW(access: Int, inherit: Boolean, name: com.sun.jna.WString): Pointer?
+
+        @Suppress("FunctionName")
+        fun MapViewOfFile(mapping: Pointer, access: Int, high: Int, low: Int, size: com.sun.jna.platform.win32.BaseTSD.SIZE_T): Pointer?
+
+        @Suppress("FunctionName")
+        fun UnmapViewOfFile(view: Pointer): Boolean
+
+        @Suppress("FunctionName")
+        fun CloseHandle(handle: Pointer): Boolean
+
+        @Suppress("FunctionName")
+        fun GetTickCount(): Int
+    }
+
+    private val shared by lazy { Native.load("kernel32", Shared::class.java) }
+    private var view: Pointer? = null
+    private var viewCheck = 0L
+
+    /** A Steam or Switch controller while the game has it: the copy of xinput.c beside the game says what's pressed. */
+    private fun fromGame(state: Memory): Boolean {
+        val now = System.currentTimeMillis()
+        if (view == null && now >= viewCheck) {
+            viewCheck = now + 1500
+            val mapping = shared.OpenFileMappingW(4, false, com.sun.jna.WString("Local\\RommTvPad"))
+            if (mapping != null) {
+                view = shared.MapViewOfFile(mapping, 4, 0, 0, com.sun.jna.platform.win32.BaseTSD.SIZE_T(16))
+                shared.CloseHandle(mapping)
+            }
+        }
+        val from = view ?: return false
+        if (shared.GetTickCount() - from.getInt(0) !in 0..1000) {
+            // That game has closed
+            shared.UnmapViewOfFile(from)
+            view = null
+            return false
+        }
+        state.write(4, from.getByteArray(4, 12), 0, 12)
+        return true
+    }
+
     /** Whether Steam is open as well, which makes that controller type and move the mouse. */
     var steamOpen by mutableStateOf(false)
 
@@ -72,7 +125,22 @@ object Gamepad {
                     there += i
                     if (key == 0) key = key(state)
                     leaving = leaving || state.getShort(4).toInt() and 0x30 == 0x30
+                    look(state)
                 }
+                if (playing && runCatching { fromGame(state) }.getOrDefault(false)) {
+                    found = true
+                    if (key == 0) key = key(state)
+                    leaving = leaving || state.getShort(4).toInt() and 0x30 == 0x30
+                    look(state)
+                }
+                rightStick = stick
+                stick = 0f
+                if (!panelHeld) panelSince = 0 else if (panelSince == 0L) panelSince = System.currentTimeMillis() else if (panelSince > 0 && System.currentTimeMillis() - panelSince > 500) {
+                    // Once for each time it's held
+                    panelSince = -1
+                    onPanel()
+                }
+                panelHeld = false
                 slots = there
                 if (!leaving) leavingSince = 0 else if (leavingSince == 0L) leavingSince = System.currentTimeMillis()
                 if (connected != found) connected = found
@@ -109,6 +177,15 @@ object Gamepad {
                 Thread.sleep(if (!found) 1500 else 16)
             }
         }
+    }
+
+    private var stick = 0f
+    private var panelHeld = false
+
+    private fun look(state: Memory) {
+        if (state.getShort(4).toInt() and 0x8020 == 0x8020) panelHeld = true
+        val y = state.getShort(14).toInt()
+        if (kotlin.math.abs(y) > 8000) stick = y / 32768f
     }
 
     private val ARROWS = setOf(KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT)

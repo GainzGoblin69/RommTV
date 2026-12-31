@@ -64,10 +64,10 @@ fun App(state: AppState) {
     val tabButton = remember { FocusRequester() }
     var selected by remember { mutableStateOf(false) }
     if (state.signedIn) {
-        LaunchedEffect(state.tab, state.console?.name, state.open == null, state.ra == null) {
+        LaunchedEffect(state.tab, state.console?.name, state.open == null, state.ra == null, state.music) {
             // What was selected left with the old page. The new one may pick something itself (see returnHere)
             delay(120)
-            if (!selected && state.open == null && state.ra == null && state.conflict == null) {
+            if (!selected && state.open == null && state.ra == null && !state.music && state.conflict == null) {
                 state.returning = null
                 runCatching { tabButton.requestFocus() }
             }
@@ -127,6 +127,8 @@ fun App(state: AppState) {
             val ra = state.ra
             if (ra != null) {
                 RaPage(state, ra)
+            } else if (state.music) {
+                MusicPage(state)
             } else if (open != null) {
                 GamePage(state, open)
             } else {
@@ -146,7 +148,15 @@ fun App(state: AppState) {
                     }
                 }
             }
-            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null)
+            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null || state.music)
+            state.news?.let { news ->
+                Selectable(Modifier.align(Alignment.TopCenter).padding(top = 14.dp).width(620.dp), Gold.Ink, Gold.Deep, onClick = { state.openNews(news) }) {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(3.dp)) {
+                        Text(news.title, color = Gold.Bright, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(news.text, color = Look.Words, fontSize = 15.sp, lineHeight = 20.sp)
+                    }
+                }
+            }
         }
         if (state.conflict != null) SaveChoice(state)
     }
@@ -212,6 +222,9 @@ private fun TopBar(state: AppState, button: FocusRequester) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                     Badge(state, "${RaWeb.MEDIA}/UserPic/${account.username}.png", 30)
                     Text(account.username, color = Look.Words, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (state.invites > 0) {
+                        Text("${state.invites}", Modifier.clip(CircleShape).background(Gold.Bright).padding(horizontal = 8.dp, vertical = 2.dp), color = Gold.Ink, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    }
                 }
             }
         }

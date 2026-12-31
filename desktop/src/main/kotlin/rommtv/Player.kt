@@ -111,10 +111,15 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         // Until the save is safely in RomM this game counts as unsynced, even if this app is closed meanwhile
         sync.setPending(rom.id, earlier)
         val problem = runCatching {
-            own?.run(rom, game) { LastSpot.watch(it, rom.id) } ?: retroArch.run(console, game, sync.saveDir(rom.id)) { LastSpot.watch(it, rom.id) }
+            val beside = { process: Process ->
+                LastSpot.watch(process, rom.id)
+                GameSound.watch(process)
+            }
+            own?.run(rom, game, beside) ?: retroArch.run(console, game, sync.saveDir(rom.id), beside)
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
         Gamepad.playing = false
+        JohnnyMusic.stop()
         if (console.addon) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 

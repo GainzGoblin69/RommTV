@@ -55,6 +55,7 @@ import com.swordfish.lemuroid.lib.romm.RommAchievement
 import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommRomDetail
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RommSave
 import com.swordfish.lemuroid.lib.romm.RommState
 import com.swordfish.lemuroid.lib.romm.RommStates
@@ -119,6 +120,12 @@ fun GamePage(
         withContext(Dispatchers.IO) { runCatching { state.activity.history(rom.id) } }.onSuccess { history = it }
     }
     val info = detail
+    var contract by remember(rom.id) { mutableStateOf<Contracts.Contract?>(null) }
+    LaunchedEffect(rom.id, account?.username) {
+        val me = account?.username ?: return@LaunchedEffect
+        contract = ask { Contracts.forGame(rom.id, me) }.getOrNull()
+        if (preview == null) ask { Contracts.fetch() }.onSuccess { contract = ask { Contracts.forGame(rom.id, me) }.getOrNull() }
+    }
     LaunchedEffect(info?.raId, account?.username, state.raFresh) {
         val raId = info?.raId ?: return@LaunchedEffect
         if (preview != null || info.achievements.isEmpty()) return@LaunchedEffect
@@ -144,26 +151,20 @@ fun GamePage(
     val hasUpdate = extras.any { it.first == RommExtras.UPDATE }
     val newest = remember(rom.id, busy) { SwitchGames.version(rom.id) }
 
-    Box(
-        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
-            // Back closes the picture or the list of saves first
-            if (e.key == Key.Escape && (overlay || badge != null)) {
-                if (e.type == KeyEventType.KeyDown) {
-                    picking = false
-                    badge = null
-                    graphics = false
-                    framing = false
-                    arranging = false
-                    holding = false
-                    versions = false
-                    picture = null
-                }
-                true
-            } else {
-                false
-            }
-        },
-    ) {
+    // Back closes the picture or the list of saves first
+    if (overlay || badge != null) {
+        ClosesOnBack(state) {
+            picking = false
+            badge = null
+            graphics = false
+            framing = false
+            arranging = false
+            holding = false
+            versions = false
+            picture = null
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
         SoftPicture(state.session, shots.getOrNull(shot) ?: listOfNotNull(state.client.coverUrl(rom)))
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(22.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(34.dp)) {
@@ -173,6 +174,14 @@ fun GamePage(
                 Column(Modifier.weight(1f), Arrangement.spacedBy(9.dp)) {
                     Text(consoleOf(rom)?.name.orEmpty().uppercase(), color = Look.Lime, fontSize = 14.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(info?.title ?: rom.title, color = Look.Words, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+                    contract?.let { c ->
+                        Selectable(color = Gold.Ink, line = Gold.Deep, onClick = { state.openContracts(ContractView.One(c)) }) {
+                            Text(
+                                (if (c.active) "UNDER CONTRACT" else "CONTRACT PENDING") + "  ·  ${Contracts.versus(c, account?.username)}  ·  ${Contracts.timeLeft(c)}  ·  Payout: ${c.reward}",
+                                Modifier.padding(horizontal = 14.dp, vertical = 8.dp), color = Gold.Bright, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                     if (info != null) {
                         val about =
                             listOfNotNull(
@@ -204,6 +213,7 @@ fun GamePage(
                             val version = if (!hasUpdate) null else if (!updated) "Original version" else if (newest.isBlank()) "Newest version" else "Version $newest"
                             Pill(listOfNotNull(version, "${dlc.size} DLC".takeIf { dlc.isNotEmpty() }).joinToString(" + ")) { if (state.busyWith == null) versions = true }
                         }
+                        if (!busy) Pill("Game guide") { state.openPanel(rom, playing = false, withGuide = true) }
                         val favorite = rom.id in state.lists.favorites
                         Pill(if (favorite) "★ Favorite" else "☆ Favorite") { state.setFavorite(rom, !favorite) }
                         val report = remember(rom.id, busy) { SwitchGames.crashReport(rom.id).takeIf { it.exists() } }
@@ -220,6 +230,7 @@ fun GamePage(
                         val result = state.results[rom.id].orEmpty()
                         if (result.isNotBlank()) Text(result, color = Look.Lime, fontSize = 16.sp, lineHeight = 22.sp)
                         Text("To quit a game: Esc, or ${if (console?.addon == true) "hold " else ""}Start + Select on a controller${if (console?.addon == true) " (+ and − on Joy-Cons)" else ""}. Save inside the game first.", color = Look.Quiet, fontSize = 14.sp)
+                        Text("While you play: Ctrl + Alt + G, or hold Select + Y on a controller, for the guide and more.", color = Look.Quiet, fontSize = 14.sp)
                         if (console?.screens != null) {
                             Text("Touch screen: click with the mouse, or point with the right stick and " + (if (console.core == "citra") "press it" else "pull the right trigger") + " to tap.", color = Look.Quiet, fontSize = 14.sp)
                         }

@@ -3,6 +3,8 @@ package rommtv.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.swordfish.lemuroid.lib.romm.ContractNews
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSave
@@ -21,6 +23,7 @@ import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.Front
 import rommtv.GameFiles
+import rommtv.Guide
 import rommtv.Library
 import rommtv.Player
 import rommtv.RaAccount
@@ -65,6 +68,110 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         ra = RaPlace(user, game, ra)
     }
 
+    /** A contract's page, a new one, or the receipts. Without a profile page behind it, Back leads to your contracts. */
+    fun openContracts(view: ContractView) {
+        ra = RaPlace(null, null, ra ?: RaPlace(null, null, null).also { it.tab = 3 }, view)
+    }
+
+    fun replaceContracts(view: ContractView) {
+        ra = RaPlace(null, null, ra?.from, view)
+    }
+
+    /** From a contract to its game. */
+    fun openGame(rom: RommRom) {
+        ra = null
+        open = rom
+    }
+
+    /** What's open over the page, last one last: Back closes that first. */
+    val closers = androidx.compose.runtime.mutableStateListOf<() -> Unit>()
+
+    /** The menu music's settings are open. */
+    var music by mutableStateOf(false)
+
+    /** The panel over a game or its page: see PanelWindow. */
+    var panel by mutableStateOf<Panel?>(null)
+        private set
+    private var behind: com.sun.jna.platform.win32.WinDef.HWND? = null
+    private var guide: Pair<Int, Guide>? = null
+
+    fun openPanel(rom: RommRom, playing: Boolean, withGuide: Boolean = false) {
+        if (panel != null) return
+        val mine = guide?.takeIf { it.first == rom.id }?.second ?: Guide(rom.title, rom.platformSlug.lowercase(), rom.id).also {
+            guide?.second?.close()
+            guide = rom.id to it
+        }
+        behind = Front.current()
+        val opened = Panel(rom, playing, Front.screen(behind), mine)
+        panel = opened
+        if (withGuide || guideWasOpen) mine.open(opened.guideArea)
+    }
+
+    /** The guide was on screen when the panel was closed: it comes back with it. */
+    private var guideWasOpen = false
+
+    fun closePanel() {
+        val was = panel ?: return
+        panel = null
+        guideWasOpen = was.playing && was.guide.isShown
+        if (was.playing) was.guide.hide() else endGuide()
+        Front.giveBack(behind)
+    }
+
+    private fun endGuide() {
+        guideWasOpen = false
+        guide?.second?.close()
+        guide = null
+    }
+
+    /** The shortcut: only while a game runs. */
+    fun togglePanel() {
+        scope.launch {
+            val rom = busyWith?.let { rom(it) }
+            if (panel != null) closePanel() else if (rom != null && rommtv.Gamepad.playing) openPanel(rom, true)
+        }
+    }
+
+    /** Something new about a contract, shown for a while. */
+    var news by mutableStateOf<ContractNews.Notice?>(null)
+
+    /** Contracts waiting for your answer. */
+    var invites by mutableStateOf(0)
+
+    fun openNews(notice: ContractNews.Notice) {
+        news = null
+        scope.launch {
+            val contract = withContext(Dispatchers.IO) { Contracts.cached().firstOrNull { it.collectionId == notice.contractId } } ?: return@launch
+            openContracts(ContractView.One(contract))
+        }
+    }
+
+    /** Looks for news about contracts every ten minutes, while you're signed in to RetroAchievements. */
+    private suspend fun watchContracts() {
+        while (true) {
+            val account = RaAccount.current
+            if (account != null && signedIn) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        var all = Contracts.fetch()
+                        val key = account.webKey
+                        if (key != null && all.filter { it.active && it.involves(account.username) }.count { Contracts.checkFinish(it, Contracts.standings(key, it)) } > 0) all = Contracts.fetch()
+                        invites = all.count { it.awaitingAnswerFrom(account.username) && !it.cancelled }
+                        ContractNews.fresh("popup", account.username, all, key)
+                    }
+                }.onSuccess { fresh ->
+                    for (notice in fresh) {
+                        while (busyWith != null) delay(5000)
+                        news = notice
+                        delay(12_000)
+                    }
+                    news = null
+                }.onFailure { Timber.w(it, "Couldn't check your contracts") }
+            }
+            delay(10 * 60_000)
+        }
+    }
+
     /** The game whose page was just closed: selected again on the page behind it. */
     var returning: Int? = null
     var console by mutableStateOf<Console?>(null)
@@ -93,6 +200,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     }
 
     fun load() {
+        scope.launch { watchContracts() }
         scope.launch {
             withContext(Dispatchers.IO) { library.saved() to activity.saved() }.let { (games, home) ->
                 show(games)
@@ -226,6 +334,8 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
             results = results + (rom.id to result)
             if (player.unlocked.isNotEmpty()) unlocked = unlocked + (rom.id to unlocked[rom.id].orEmpty() + player.unlocked.keys)
             busyWith = null
+            if (panel?.playing == true) closePanel()
+            endGuide()
             if (player.ran && RaAccount.current?.enabled == true) {
                 launch {
                     withContext(Dispatchers.IO) { runCatching { client.refreshRetroAchievements() } }.onFailure { Timber.w(it, "RomM couldn't get your achievements") }
@@ -275,8 +385,10 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     fun back() {
         val choosing = conflict
         when {
+            closers.isNotEmpty() -> closers.last()()
             choosing != null -> choosing.complete(null)
             ra != null -> ra = ra?.from
+            music -> music = false
             open != null -> close()
             console != null -> {
                 leaving = console
@@ -289,6 +401,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     fun go(to: Tab) {
         returning = null
         ra = null
+        music = false
         open = null
         console = null
         tab = to

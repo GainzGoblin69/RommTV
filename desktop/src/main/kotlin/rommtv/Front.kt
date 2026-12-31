@@ -48,6 +48,40 @@ object Front {
         Timber.i("The window didn't come back in front")
     }
 
+    /** A screen as Java counts it, and in real pixels. */
+    class Screen(val bounds: java.awt.Rectangle, val scale: Double) {
+        val real get() = java.awt.Rectangle(bounds.x, bounds.y, (bounds.width * scale).toInt(), (bounds.height * scale).toInt())
+    }
+
+    /** The window that's in front now, to go back to. */
+    fun current(): HWND? = if (Dirs.isWindows) User32.INSTANCE.GetForegroundWindow() else null
+
+    /** The screen that window is on. */
+    fun screen(of: HWND?): Screen {
+        val all = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { d -> d.defaultConfiguration.let { Screen(it.bounds, it.defaultTransform.scaleX) } }
+        val rect = com.sun.jna.platform.win32.WinDef.RECT()
+        if (of == null || !User32.INSTANCE.GetWindowRect(of, rect)) return all.first()
+        return all.firstOrNull { it.real.contains((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2) } ?: all.first()
+    }
+
+    /** Blocking: brings another of this app's windows in front, for the controller and keyboard. */
+    fun raise(w: Window) {
+        if (!Dirs.isWindows) return
+        repeat(10) { turn ->
+            runCatching {
+                if (!isFront(w)) bring(w, force = turn >= 1)
+                SwingUtilities.invokeAndWait { (w.mostRecentFocusOwner ?: w).requestFocus() }
+            }.onFailure { Timber.w(it, "Couldn't bring the panel in front") }
+            Thread.sleep(120)
+            if (runCatching { isFront(w) }.getOrDefault(false) && KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner != null) return
+        }
+    }
+
+    /** Back to the game. This app is in front now, so Windows lets it hand over. */
+    fun giveBack(to: HWND?) {
+        if (to != null && Dirs.isWindows) runCatching { User32.INSTANCE.SetForegroundWindow(to) }
+    }
+
     private fun bring(w: Window, force: Boolean) {
         val user = User32.INSTANCE
         val mine = handle(w)

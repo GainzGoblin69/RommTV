@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RaWeb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,7 +56,7 @@ import java.net.URI
  * One RetroAchievements page: a player's profile, or a [game] with that player's progress. Keeps what it loaded and
  * where it was scrolled to, so going back to it ([from]) is instant.
  */
-class RaPlace(val user: String?, val game: Int?, val from: RaPlace?) {
+class RaPlace(val user: String?, val game: Int?, val from: RaPlace?, val view: ContractView? = null) {
     val list = LazyListState()
     var tab by mutableStateOf(0)
     var problem by mutableStateOf<String?>(null)
@@ -73,6 +74,12 @@ class RaPlace(val user: String?, val game: Int?, val from: RaPlace?) {
     var boards by mutableStateOf<List<RaWeb.Leaderboard>?>(null)
     var comments by mutableStateOf<List<RaWeb.Comment>?>(null)
     var files by mutableStateOf<List<RaWeb.FileHash>?>(null)
+
+    var contracts by mutableStateOf<List<Contracts.Contract>?>(null)
+    var contractsNote by mutableStateOf<String?>(null)
+    var standings by mutableStateOf<Map<Int, List<Contracts.Standing>>>(emptyMap())
+    var showPast by mutableStateOf(false)
+    val draft by lazy { Draft((view as? ContractView.New)?.player) }
 }
 
 @Composable
@@ -84,6 +91,12 @@ fun RaPage(state: AppState, place: RaPlace) {
             when {
                 account == null -> RaSignIn(state)
                 webKey == null -> RaKey(state, account)
+                place.view != null ->
+                    when (place.view) {
+                        is ContractView.One -> ContractPage(state, place.view.contract, webKey, account.username)
+                        is ContractView.New -> NewContractPage(state, place, webKey, account.username)
+                        ContractView.Receipts -> ReceiptPage(state, webKey, account.username)
+                    }
                 place.game != null -> RaGame(state, place, webKey, place.user ?: account.username, place.game)
                 else -> RaProfile(state, place, webKey, account)
             }
@@ -93,7 +106,7 @@ fun RaPage(state: AppState, place: RaPlace) {
 
 private fun browse(url: String) = runCatching { Desktop.getDesktop().browse(URI(url)) }
 
-private suspend fun <T> ask(call: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(call) }
+suspend fun <T> ask(call: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(call) }
 
 // ---- signing in
 
@@ -204,9 +217,10 @@ private fun RaProfile(state: AppState, place: RaPlace, webKey: String, account: 
         when (place.tab) {
             1 -> if (place.unlocks == null) place.unlocks = ask { RaWeb.recentUnlocks(webKey, user) }.getOrDefault(emptyList())
             2 -> if (place.awards == null) place.awards = ask { RaWeb.awards(webKey, user) }.getOrDefault(RaWeb.Awards(0, 0, 0, 0, emptyList()))
-            3 -> if (place.friends == null) place.friends = ask { RaWeb.friendList(webKey) }.getOrDefault(emptyList())
+            4 -> if (place.friends == null) place.friends = ask { RaWeb.friendList(webKey) }.getOrDefault(emptyList())
         }
     }
+    if (own && place.tab == 3) KeepContractsFresh(place, webKey, user)
     val p = place.profile
     val rows = remember(place) { Rows(state, place) }
     rows.Select(p != null || place.problem != null)
@@ -243,12 +257,21 @@ private fun RaProfile(state: AppState, place: RaPlace, webKey: String, account: 
                 }
             }
         }
-        item { rows.Tabs(if (own) listOf("Recently played", "Recent unlocks", "Awards", "Friends", "Account") else listOf("Recently played", "Recent unlocks", "Awards")) }
+        item {
+            if (own) {
+                rows.Tabs(listOf("Recently played", "Recent unlocks", "Awards", "Contracts", "Friends", "Account"), gold = 3)
+            } else {
+                rows.Tabs(listOf("Recently played", "Recent unlocks", "Awards")) {
+                    Pill("Challenge to a contract", color = Gold.Bright, textColor = Gold.Ink) { state.openContracts(ContractView.New(user)) }
+                }
+            }
+        }
         when (place.tab) {
             0 -> played(state, rows, place, user)
             1 -> unlocks(state, rows, place, user)
             2 -> awards(state, rows, place, user)
-            3 -> friends(state, rows, place)
+            3 -> contracts(state, rows, place, user)
+            4 -> friends(state, rows, place)
             else -> item { Account(account) }
         }
     }
@@ -428,7 +451,7 @@ private fun <T> LazyListScope.texts(rows: Rows, all: List<T>?, none: String, wor
 // ---- pieces
 
 /** The selectable parts of a page, and which of them is selected when it opens or comes back. */
-private class Rows(val state: AppState, val place: RaPlace) {
+class Rows(val state: AppState, val place: RaPlace) {
     private val first = FocusRequester()
     private val back = FocusRequester()
 
@@ -443,7 +466,7 @@ private class Rows(val state: AppState, val place: RaPlace) {
     }
 
     @Composable
-    fun Tabs(names: List<String>) {
+    fun Tabs(names: List<String>, gold: Int = -1, more: @Composable () -> Unit = {}) {
         val scope = rememberCoroutineScope()
         Row(
             // The top of the page can't be selected, so reaching the tabs scrolls all the way up
@@ -457,8 +480,9 @@ private class Rows(val state: AppState, val place: RaPlace) {
         ) {
             names.forEachIndexed { i, name ->
                 val on = i == place.tab
-                Pill(name, if (on) Modifier.focusRequester(first) else Modifier, if (on) Look.Green else Look.Raised) { place.tab = i }
+                Pill(name, if (on) Modifier.focusRequester(first) else Modifier, if (on) (if (i == gold) Gold.Bright else Look.Green) else Look.Raised, if (i != gold) Look.Words else if (on) Gold.Ink else Gold.Bright) { place.tab = i }
             }
+            more()
             Pill("Back") { state.back() }
         }
     }
@@ -521,4 +545,4 @@ private fun Bar(fraction: Float) =
     }
 
 @Composable
-private fun Note(text: String) = Text(text, Modifier.padding(horizontal = 48.dp, vertical = 14.dp), color = Look.Quiet, fontSize = 16.sp)
+fun Note(text: String) = Text(text, Modifier.padding(horizontal = 48.dp, vertical = 14.dp), color = Look.Quiet, fontSize = 16.sp)

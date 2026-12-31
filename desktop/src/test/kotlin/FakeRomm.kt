@@ -48,6 +48,8 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
 
     val saves = mutableListOf<Save>()
     val plays = mutableListOf<JSONObject>()
+    val collections = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+    val notes = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
     var down = false
     var favorites: MutableList<Int>? = null
     private val synced = mutableMapOf<String, String>()
@@ -96,6 +98,21 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
             path == "/api/devices" -> x.json(JSONArray().put(JSONObject().put("id", "pc-1").put("name", "Desk")))
             path == "/api/play-sessions" ->
                 x.json(JSONArray().put(JSONObject().put("start_time", "2026-12-27T20:00:00").put("duration_ms", 600_000).put("device_id", "pc-1")))
+            path == "/api/collections" && x.requestMethod == "POST" && query["is_favorite"] != "true" -> {
+                val text = String(body)
+                fun field(name: String) = text.substringAfter("name=\"$name\"").substringAfter("\r\n\r\n").substringBefore("\r\n--")
+                collections += JSONObject().put("id", 50 + collections.size).put("name", field("name")).put("description", field("description")).put("owner_username", "me").put("rom_ids", JSONArray())
+                x.json(collections.last())
+            }
+            path.startsWith("/api/collections/5") && path.length > "/api/collections/5".length && path != "/api/collections/5/roms" -> {
+                if (x.requestMethod == "DELETE") collections.removeIf { "${it.getInt("id")}" == path.split('/')[3] }
+                x.json(JSONObject())
+            }
+            path == "/api/roms/7/notes" && x.requestMethod == "POST" -> {
+                notes.add(0, JSONObject(String(body)).put("id", notes.size + 1).put("username", "me").put("created_at", java.time.Instant.now().toString()))
+                x.json(notes.first())
+            }
+            path == "/api/roms/7/notes" -> x.json(JSONArray(notes))
             path == "/api/collections" && x.requestMethod == "POST" -> {
                 check(query["is_favorite"] == "true")
                 favorites = mutableListOf()
@@ -103,6 +120,7 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
             }
             path == "/api/collections" -> {
                 val all = JSONArray().put(JSONObject().put("id", 4).put("is_favorite", true).put("owner_username", "friend").put("rom_ids", JSONArray(listOf(1, 2))))
+                collections.forEach { all.put(it) }
                 favorites?.let { all.put(JSONObject().put("id", 5).put("is_favorite", true).put("owner_username", "me").put("rom_ids", JSONArray(it))) }
                 x.json(all)
             }

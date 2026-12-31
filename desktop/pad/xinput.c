@@ -25,6 +25,10 @@ static volatile LONG here, first; /* what's connected now (see RommSteamPad); ev
 static volatile LONG paused;      /* Switch controllers are left to someone else for now */
 static BOOL game;                 /* started by RomM TV beside a game */
 
+/* What's pressed, for RomM TV: it can't talk to the controller itself while the game does */
+typedef struct { DWORD at; Pad pad; } Told;
+static Told *told;
+
 static DWORD(WINAPI *realGet)(DWORD, State *);
 static DWORD(WINAPI *realSet)(DWORD, Rumble *);
 static DWORD(WINAPI *realCaps)(DWORD, DWORD, void *);
@@ -156,6 +160,7 @@ static DWORD WINAPI watch(void *unused)
             if (memcmp(&p, &now.pad, sizeof p)) { now.pad = p; now.packet++; }
             r = rumble;
             LeaveCriticalSection(&lock);
+            if (told && pad) { told->pad = p; told->at = GetTickCount(); }
             if (pad && (r.low != sent.low || r.high != sent.high || ((r.low || r.high) && t >= rumbleAt))) {
                 SDL_RumbleGamepad(pad, r.low, r.high, r.low || r.high ? 2000 : 0);
                 sent = r;
@@ -197,6 +202,10 @@ static BOOL CALLBACK begin(INIT_ONCE *o, void *p, void **c)
         realCaps = (void *)GetProcAddress(real, "XInputGetCapabilities");
         realBattery = (void *)GetProcAddress(real, "XInputGetBatteryInformation");
         realKeys = (void *)GetProcAddress(real, "XInputGetKeystroke");
+    }
+    if (game) {
+        HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Told), L"Local\\RommTvPad");
+        if (m) told = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Told));
     }
     if (game) first = 1; /* a sleeping controller keeps its place, and works again when it wakes */
     t = CreateThread(NULL, 0, watch, NULL, 0, NULL);

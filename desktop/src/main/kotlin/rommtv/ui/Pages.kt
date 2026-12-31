@@ -54,6 +54,7 @@ import rommtv.Consoles
 import rommtv.Dirs
 import rommtv.Gamepad
 import rommtv.JoyCons
+import rommtv.MenuMusic
 import rommtv.LastSpot
 import rommtv.RaAccount
 import rommtv.Settings
@@ -350,6 +351,7 @@ fun SettingsPage(state: AppState) {
                 Settings.continuePlaying = !Settings.continuePlaying
             },
             Setting("Full screen", if (Settings.fullScreen) "On" else "Off", "Also the F11 key.") { Settings.fullScreen = !Settings.fullScreen },
+            Setting("Menu music", if (!MenuMusic.isSet) "Not set up" else if (MenuMusic.on) MenuMusic.playing ?: "On" else "Off", "Shuffles a music folder on your server while you're in the menus.") { state.music = true },
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },
             Setting(
                 "Controller",
