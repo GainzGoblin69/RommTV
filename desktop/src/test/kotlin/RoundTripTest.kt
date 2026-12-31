@@ -370,6 +370,26 @@ class RoundTripTest {
         pbp.put(byteArrayOf(0) + "PBP".toByteArray()).putInt(0x10000).putInt(0x28).putInt(0x80)
         "DISC_ID NPUH10001 TITLE".toByteArray().copyInto(pbp.array(), 0x40)
         assertEquals("NPUH10001", id(pbp.array()))
+
+        // The game's title in a save folder
+        val fields = listOf("CATEGORY" to "MS", "SAVEDATA_TITLE" to "Chapter 3", "TITLE" to "Made Up™: The Game")
+        val names = java.io.ByteArrayOutputStream()
+        val values = java.io.ByteArrayOutputStream()
+        val list = java.nio.ByteBuffer.allocate(20 + 16 * fields.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val at = list.capacity()
+        list.putInt(0x46535000).putInt(0x101).putInt(at).putInt(at + 64).putInt(fields.size)
+        for ((name, value) in fields) {
+            val text = value.toByteArray() + 0
+            list.putShort(names.size().toShort()).putShort(0x204).putInt(text.size).putInt(48).putInt(values.size())
+            names.write(name.toByteArray() + 0)
+            values.write(text.copyOf(48))
+        }
+        val sfo = File.createTempFile("PARAM", ".SFO").apply { writeBytes(list.array() + names.toByteArray().copyOf(64) + values.toByteArray()) }
+        val title = com.swordfish.lemuroid.lib.romm.RommDisc.pspSaveTitle(sfo)
+        assertEquals("Made Up™: The Game", title)
+        assertTrue(com.swordfish.lemuroid.lib.romm.RommDisc.sameTitle(title!!, "Made Up - The Game (USA) [v1.01]"))
+        assertFalse(com.swordfish.lemuroid.lib.romm.RommDisc.sameTitle(title, "Made Up - The Game 2"))
+        assertEquals(null, com.swordfish.lemuroid.lib.romm.RommDisc.pspSaveTitle(File.createTempFile("bad", ".SFO").apply { writeBytes(ByteArray(10)) }))
     }
 
     @Test

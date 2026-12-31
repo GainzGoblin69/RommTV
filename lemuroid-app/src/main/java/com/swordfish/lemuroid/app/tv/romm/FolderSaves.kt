@@ -109,8 +109,10 @@ object FolderSaves {
         code: String?,
     ): List<File> {
         val mine = pspFolders(context, game)
-        return pspRoot(context).listFiles().orEmpty()
-            .filter { it.isDirectory && (it.name in mine || (code != null && it.name.startsWith(code))) }
+        val all = pspRoot(context).listFiles().orEmpty().filter { it.isDirectory }
+        return all.filter { it.name in mine || (code != null && it.name.startsWith(code)) }
+            // Under another ID than the game's, or the game isn't downloaded anymore: the saves also carry its title
+            .ifEmpty { all.filter { dir -> RommDisc.pspSaveTitle(File(dir, "PARAM.SFO"))?.let { RommDisc.sameTitle(it, game.title) } == true } }
             .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
     }
 

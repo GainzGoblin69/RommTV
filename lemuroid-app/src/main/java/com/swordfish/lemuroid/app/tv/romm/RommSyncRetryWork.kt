@@ -66,6 +66,26 @@ class RommSyncRetryWork(context: Context, workerParams: WorkerParameters) :
                     }.onFailure { Timber.e(it, "Retry for ${game.title} failed") }.getOrDefault(false)
                 if (!ok) remaining++
             }
+            if (!sync.pspSavesSent) {
+                val ids =
+                    retrogradeDb.query("SELECT id FROM games WHERE systemId = 'psp'", null).use { rows ->
+                        generateSequence { if (rows.moveToNext()) rows.getInt(0) else null }.toList()
+                    }
+                var missed = 0
+                for (id in ids) {
+                    val game = retrogradeDb.gameDao().selectById(id) ?: continue
+                    val romId = RommSync.romId(game) ?: continue
+                    runCatching {
+                        if (sync.hasLocalSave(game)) sync.sendWaiting(game, client.romDetail(romId))
+                    }.onFailure {
+                        Timber.e(it, "Couldn't send the PSP save of ${game.title}")
+                        missed++
+                    }
+                }
+                // No games: the library isn't here yet, so there's nothing to conclude
+                if (missed == 0 && ids.isNotEmpty()) sync.pspSavesSent = true
+                remaining += missed
+            }
             if (remaining > 0 && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
 
@@ -86,7 +106,7 @@ class RommSyncRetryWork(context: Context, workerParams: WorkerParameters) :
 
         /** At app start: picks up anything still waiting from an earlier session. */
         fun enqueueIfPending(context: Context) {
-            if (RommSync.hasPending(context)) enqueue(context)
+            if (RommSync.hasPending(context) || RommSync.pspSavesWaiting(context)) enqueue(context)
         }
     }
 

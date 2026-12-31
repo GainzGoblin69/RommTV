@@ -69,6 +69,32 @@ object RommDisc {
             PSP_DISC.find(String(start ?: return null, Charsets.ISO_8859_1))?.let { it.groupValues[1] + it.groupValues[2] }
         }
 
+    /** The game's title in a PSP save folder's PARAM.SFO: a list of names and values. Null when it can't be read. */
+    fun pspSaveTitle(sfo: File): String? =
+        runCatching {
+            val b = sfo.readBytes()
+            if (b.size > 1_000_000 || le(b, 0, 4) != 0x46535000L) return null
+            val names = le(b, 8, 4).toInt()
+            val values = le(b, 12, 4).toInt()
+            for (i in 0 until le(b, 16, 4).toInt()) {
+                val at = 20 + 16 * i
+                val name = names + le(b, at, 2).toInt()
+                if (String(b, name, 6, Charsets.US_ASCII) != "TITLE\u0000") continue
+                val from = values + le(b, at + 12, 4).toInt()
+                return String(b, from, le(b, at + 4, 4).toInt(), Charsets.UTF_8).trimEnd('\u0000').trim()
+            }
+            null
+        }.getOrNull()
+
+    /** Whether two spellings of a game's title are the same, whatever the capitals, spaces and signs. */
+    fun sameTitle(
+        a: String,
+        b: String,
+    ): Boolean {
+        fun plain(t: String) = t.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), "").lowercase().filter { it.isLetterOrDigit() }
+        return plain(a).let { it.isNotEmpty() && it == plain(b) }
+    }
+
     private const val PSP_START = 1024 * 1024
 
     /** The start of a CSO, unpacked: blocks compressed one by one, after a list of where each begins. */

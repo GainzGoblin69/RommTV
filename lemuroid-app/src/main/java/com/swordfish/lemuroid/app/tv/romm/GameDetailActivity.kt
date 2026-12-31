@@ -229,12 +229,44 @@ class GameDetailActivity : ComponentActivity() {
         }
     }
 
+    /** What to say about this device's own save when RomM has none: PSP only. */
+    private var localSaveNote by mutableStateOf<String?>(null)
+
+    /** A PSP save that never reached RomM is sent when you open the game's page, so your other devices have it. */
+    private suspend fun sendPspSave(info: RommRomDetail) {
+        val current = game ?: return
+        if (busy || !FolderSaves.isPsp(current)) return
+        val word = com.swordfish.lemuroid.lib.romm.Device.word
+        val result = withContext(Dispatchers.IO) { runCatching { sync.sendWaiting(current, info) } }
+        localSaveNote = null
+        result.onSuccess {
+            when (it) {
+                RommSync.Waiting.SENT -> {
+                    status = "Sent this $word's save to RomM. Your other devices can use it now."
+                    withContext(Dispatchers.IO) { runCatching { client.romDetail(info.id) } }.onSuccess { fresh -> detail = fresh }
+                }
+                RommSync.Waiting.BOTH_CHANGED -> status = "This $word's save and RomM's are different. Press Play to choose which one to keep."
+                RommSync.Waiting.NO_SAVE -> {
+                    localSaveNote = "No in-game save on this $word"
+                    if (info.saves.isEmpty() && info.states.isNotEmpty()) {
+                        status = "There's only a save state for this game. The Windows app can't use those: load it here, save inside the game, and quit."
+                    }
+                }
+                else -> Unit
+            }
+        }.onFailure {
+            Timber.e(it, "Couldn't send the PSP save")
+            status = "Couldn't send this $word's save to RomM: ${it.message}"
+        }
+    }
+
     private suspend fun refreshDetail() {
         val romId = game?.let { RommSync.romId(it) } ?: return
         val result = withContext(Dispatchers.IO) { runCatching { client.romDetail(romId) } }
         result.onSuccess {
             detail = it
             if (status.startsWith("Loading")) status = ""
+            sendPspSave(it)
         }.onFailure {
             Timber.e(it, "Couldn't load game details")
             status = "Couldn't load details from RomM: ${it.message}"
@@ -1108,7 +1140,7 @@ class GameDetailActivity : ComponentActivity() {
                         StatCard(
                             "SAVES IN ROMM",
                             if (info.saves.isEmpty()) "None yet" else "${info.saves.size} save" + (if (info.saves.size == 1) "" else "s"),
-                            info.lastPlayed?.let { "Last played ${date(it)}" } ?: "Not played yet",
+                            localSaveNote ?: info.lastPlayed?.let { "Last played ${date(it)}" } ?: "Not played yet",
                             Modifier.weight(1f).fillMaxHeight(),
                         )
                         StatCard(

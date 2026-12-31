@@ -162,6 +162,40 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         return result.done
     }
 
+    enum class Waiting { NO_SAVE, SENT, SAME, ROMM_NEWER, BOTH_CHANGED }
+
+    /**
+     * Sends a save that's only on this device, without playing: for games whose saves the app didn't sync before.
+     * Nothing is replaced: when RomM has a newer or different one, that's settled the next time the game starts.
+     */
+    fun sendWaiting(
+        game: Game,
+        info: RommRomDetail,
+    ): Waiting {
+        val local = localSave(game, info) ?: return Waiting.NO_SAVE
+        val device = deviceId()
+        val plan = client.negotiate(device, info.id, listOf(local), cores(info))
+        val op = plan.operations.firstOrNull { it.slot == SLOT && it.action != "no_op" }
+        try {
+            if (op?.action == "upload") client.uploadSyncedSave(local, saveFile(game), device, overwrite = false)
+        } catch (e: Throwable) {
+            runCatching { client.completeSync(plan.sessionId, 0, 1, emptyList()) }
+            throw e
+        }
+        runCatching { client.completeSync(plan.sessionId, if (op?.action == "upload") 1 else 0, 0, emptyList()) }
+        return when (op?.action) {
+            "upload" -> Waiting.SENT
+            "download" -> Waiting.ROMM_NEWER
+            "conflict" -> Waiting.BOTH_CHANGED
+            else -> Waiting.SAME
+        }
+    }
+
+    /** PSP saves made before the app synced them are sent once, for every game. */
+    var pspSavesSent: Boolean
+        get() = prefs.getBoolean(KEY_PSP_SENT, false)
+        set(value) = prefs.edit().putBoolean(KEY_PSP_SENT, value).apply()
+
     private class Uploaded(val notes: List<String>, val done: Boolean, val playsReported: Boolean)
 
     private suspend fun upload(
@@ -368,6 +402,10 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
             File(DirectoriesManager(appContext).getSavesDirectory(), "${game.fileName.substringBeforeLast(".")}.srm")
         }
 
+    /** Whether this device has an in-game save for a game whose saves are folders. */
+    fun hasLocalSave(game: Game): Boolean =
+        FolderSaves.handles(game) && !SwitchAddon.isSwitch(game) && FolderSaves.pack(appContext, game, saveFile(game))
+
     private fun localSave(
         game: Game,
         info: RommRomDetail,
@@ -428,6 +466,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         private const val PREFS = "romm_sync"
         private const val KEY_PENDING = "pending_games"
         private const val KEY_PLAYS = "pending_plays:"
+        private const val KEY_PSP_SENT = "psp_saves_sent"
 
         /** The web player's main save slot; using the same one is what makes TV and website share a save. */
         const val SLOT = "autosave"
@@ -435,6 +474,9 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         fun hasPending(context: Context): Boolean =
             !context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getStringSet(KEY_PENDING, emptySet()).isNullOrEmpty()
+
+        fun pspSavesWaiting(context: Context): Boolean =
+            !context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PSP_SENT, false)
 
         fun romId(game: Game): Int? =
             Uri.parse(game.fileUri).takeIf { it.scheme == RommGameFiles.SCHEME }?.let { RommGameFiles.romId(it) }
