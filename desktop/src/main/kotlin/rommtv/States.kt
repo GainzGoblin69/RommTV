@@ -43,10 +43,12 @@ class States(private val client: RommClient) {
             // One that can't be read won't get better, and mustn't keep the others from going
             val bytes = runCatching { RommStates.raw(file.readBytes()) }.onFailure { Timber.w(it, "Unreadable state ${file.name}") }.getOrNull() ?: continue
             val hash = md5(bytes)
+            // PSP states are 80 MB: sent the way RetroArch compressed them, which both apps can read
+            val body = if (travels(console)) bytes else file.readBytes()
             var id = known.optInt("id", -1)
             if (known.optString("hash") != hash) {
                 val name = "${rom.title.take(60)} - PC ${label(console, slot)}.state".replace('/', '-')
-                if (id <= 0 || !client.updateState(id, name, bytes, null)) id = client.uploadState(rom.id, console.emulators.first(), name, bytes, null)
+                if (id <= 0 || !client.updateState(id, name, body, null)) id = client.uploadState(rom.id, console.emulators.first(), name, body, null)
                 sent++
             }
             remember(rom.id, slot, JSONObject().put("id", id).put("hash", hash).put("time", time))

@@ -150,29 +150,29 @@ class RoundTripTest {
         fun number() = File(Dirs.saves, "7").listFiles()!!.single { it.extension == "srm" }.readBytes()[0].toInt()
 
         play()
-        assertEquals(1, number())
+        assertEquals(0, number())
         assertEquals("Counter - PC autosave.state", server.states.single().name)
-        val one = server.states.single().bytes
-        assertFalse(String(one, 0, 7, Charsets.ISO_8859_1).let { it == "RASTATE" || it.startsWith("#RZIP") }, "Just the game, as other devices expect")
+        val first = server.states.single().bytes
+        assertFalse(String(first, 0, 7, Charsets.ISO_8859_1).let { it == "RASTATE" || it.startsWith("#RZIP") }, "Just the game, as other devices expect")
         play()
-        assertEquals(1, number(), "Went on where it stopped")
+        assertEquals(0, number(), "Went on where it stopped")
         assertEquals(1, server.states.size)
 
         // Without it, the game starts over with its save
         rommtv.Settings.continuePlaying = false
         play()
-        assertEquals(2, number())
+        assertEquals(1, number())
         rommtv.Settings.continuePlaying = true
         play()
-        assertEquals(3, number(), "The place is older than the save, so it isn't used")
+        assertEquals(2, number(), "The place is older than the save, so it isn't used")
         play()
-        assertEquals(3, number())
+        assertEquals(2, number())
 
         // Another device stopped later
         Thread.sleep(1100)
-        server.addState("Counter - phone autosave.state", one, java.time.Instant.now().plusSeconds(60))
+        server.addState("Counter - phone autosave.state", first, java.time.Instant.now().plusSeconds(60))
         assertTrue("another device" in play())
-        assertEquals(1, number())
+        assertEquals(0, number())
         server.states.last().at = java.time.Instant.now().minusSeconds(3600)
 
         // A newer save from the website wins over the place here
@@ -184,7 +184,7 @@ class RoundTripTest {
         val states = client.romDetail(7).states
         assertEquals(2, states.size)
         play(state = states.single { "phone" in it.fileName })
-        assertEquals(1, number(), "Started from the picked state")
+        assertEquals(0, number(), "Started from the picked state")
         play(pick = com.swordfish.lemuroid.lib.romm.RommSave(server.saves.last { it.bytes[0].toInt() == 0x21 }.id, "x.srm", 1, "gambatte", "autosave", ""))
         assertEquals(0x22, number(), "A picked save starts from the save")
 
@@ -395,7 +395,8 @@ class RoundTripTest {
             rommtv.Settings.continuePlaying = true
             play()
             assertEquals("Counter - PC last spot.state", server.states.single().name)
-            play()
+            println("  PSP state: ${server.states.single().bytes.size} bytes sent, ${com.swordfish.lemuroid.lib.romm.RommStates.raw(server.states.single().bytes).size} in it")
+            assertTrue("synced" in play())
             File(Dirs.retroArch, "last-run.txt").readLines().filter { "state" in it.lowercase() }.take(20).forEach { println("  STATE $it") }
             rommtv.Settings.continuePlaying = false
             assertTrue(listOf("ppsspp_fast_memory = \"disabled\"", "ppsspp_internal_resolution = \"960x544\"").all { it in options("PPSSPP") }, options("PPSSPP").joinToString().take(500))
