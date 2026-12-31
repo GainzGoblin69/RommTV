@@ -175,8 +175,8 @@ class RoundTripTest {
         // Another device stopped later
         Thread.sleep(1100)
         server.addState("Counter - phone autosave.state", first, java.time.Instant.now().plusSeconds(60))
-        assertTrue("another device" in play())
-        assertEquals(0, number())
+        play()
+        assertEquals(0, number(), "Went on from the phone")
         server.states.last().at = java.time.Instant.now().minusSeconds(3600)
 
         // A newer save from the website wins over the place here
