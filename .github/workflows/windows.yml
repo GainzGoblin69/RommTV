@@ -75,6 +75,7 @@ jobs:
           $p = Start-Process $exe -ArgumentList "--panel-test","$PWD\panel.txt" -PassThru
           $null = $p.WaitForExit(90000)
           Get-Content panel.txt
+          Get-Content "$env:LOCALAPPDATA\RomM TV Data\log.txt" -Tail 20
           Copy-Item panel.txt.png build/pictures/9w-panel-real.png
           if ((Get-Content -Raw panel.txt) -notmatch "panel=True back=True") { throw "The panel didn't work" }
 
@@ -154,7 +155,7 @@ jobs:
 
       # Pictures of the screens from a test build, to look over before anything goes out
       - name: Share test pictures
-        if: github.ref == 'refs/heads/test'
+        if: always() && github.ref == 'refs/heads/test'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

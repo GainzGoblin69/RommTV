@@ -37,13 +37,15 @@ object FrontTest {
             val rom = com.swordfish.lemuroid.lib.romm.RommRom(1, 1, "gb", "gb", "Test Game", "t.gb", 1_000L, null, null, emptyList())
             javax.swing.SwingUtilities.invokeAndWait { state.openPanel(rom, true) }
             Thread.sleep(4000)
+            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            val about = "focus ${owner.focusOwner?.javaClass?.simpleName} in ${(owner.activeWindow as? java.awt.Frame)?.title}, windows ${java.awt.Window.getWindows().map { (it as? java.awt.Frame)?.title + " " + it.isVisible + " " + it.bounds }}"
             val over = Front.current() != behind && listening()
             val area = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
             javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(area), "png", File(out.path + ".png"))
             javax.swing.SwingUtilities.invokeAndWait { state.closePanel() }
             Thread.sleep(2000)
             val back = Front.current() == behind
-            out.writeText("panel=$over back=$back")
+            out.writeText("panel=$over back=$back front changed=${Front.current() != behind} $about")
             game.destroy()
             exitProcess(0)
         }

@@ -270,8 +270,19 @@ class Guide(private val title: String, platform: String, romId: Int, private val
         return mine.maxByOrNull { w -> rect(w).let { it.width * it.height } }?.takeIf { rect(it).width > 200 }
     }
 
-    /** Where Edge's window is now, for the build's own test. */
-    fun bounds(): Rectangle? = window?.let { rect(it) }
+    /** What part of the screen it's on, once it is, for the build's own test. */
+    var shown: Rectangle? = null
+        private set
+
+    private fun move(window: HWND, to: Rectangle) {
+        // Edge sometimes puts itself back once
+        repeat(8) {
+            User32.INSTANCE.SetWindowPos(window, HWND(com.sun.jna.Pointer.createConstant(-1L)), to.x, to.y, to.width, to.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
+            Thread.sleep(60)
+            if (rect(window) == to && User32.INSTANCE.IsWindowVisible(window)) return
+        }
+        Timber.i("Guide: its window is at ${rect(window)}, not $to")
+    }
 
     /** Where Edge's window goes, in real pixels. It stays above the game, and isn't in the taskbar. */
     private fun place(area: Rectangle) {
@@ -288,13 +299,15 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                     // A tool's window: not in the taskbar or Alt + Tab
                     user.SetWindowLong(found, WinUser.GWL_EXSTYLE, user.GetWindowLong(found, WinUser.GWL_EXSTYLE) and 0x40000.inv() or 0x80)
                 }
-                // Edge sometimes puts itself back once
-                repeat(8) {
-                    user.SetWindowPos(found, HWND(com.sun.jna.Pointer.createConstant(-1L)), area.x, area.y, area.width, area.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
-                    Thread.sleep(60)
-                    if (rect(found) == area && user.IsWindowVisible(found)) return
-                }
-                Timber.i("Guide: its window is at ${rect(found)}, not $area")
+                move(found, area)
+                // Edge draws a title bar and edges of its own: those go outside the part that's shown
+                val sizes = JSONArray(text("JSON.stringify([outerWidth-innerWidth, outerHeight-innerHeight, devicePixelRatio])"))
+                val scale = sizes.getDouble(2)
+                val side = (sizes.getDouble(0) / 2 * scale).toInt().coerceIn(0, 40)
+                val top = (sizes.getDouble(1) * scale).toInt().coerceIn(0, 200) - side
+                move(found, Rectangle(area.x - side, area.y - top, area.width + 2 * side, area.height + top + side))
+                user.SetWindowRgn(found, com.sun.jna.platform.win32.GDI32.INSTANCE.CreateRectRgn(side, top, side + area.width, top + area.height), true)
+                shown = area
                 return
             }
             Thread.sleep(100)

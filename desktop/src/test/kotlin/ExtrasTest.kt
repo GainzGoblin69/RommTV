@@ -119,10 +119,11 @@ class ExtrasTest {
             Thread.sleep(500)
             File("build/pictures").mkdirs()
             javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(Rectangle(0, 0, 1024, 768)), "png", File("build/pictures/9v-guide.png"))
-            assertEquals(area, guide.bounds(), "Its window is where it should be")
+            assertEquals(area, guide.shown, "Its window is where it should be")
             val shot = javax.imageio.ImageIO.read(File("build/pictures/9v-guide.png"))
             val dark = (0 until 40).count { i -> java.awt.Color(shot.getRGB(20 + i * 20, 650)).let { it.red < 60 && it.green < 60 && it.blue < 70 } }
             val words = (0 until 880).sumOf { x -> (0 until 690 step 3).count { y -> java.awt.Color(shot.getRGB(x, y)).green > 200 } }
+            assertTrue(java.awt.Color(shot.getRGB(450, 4)).let { it.red < 60 && it.blue < 70 }, "No title bar")
             println("Guide window: $dark of 40 dark, $words bright")
             assertTrue(dark > 25 && words > 200, "The guide can be seen: $dark dark, $words bright")
             guide.places = listOf("Glass Cavern")
