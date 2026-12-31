@@ -117,7 +117,7 @@ class Speaker(private val name: String, private val next: () -> Pair<MusicFolder
                         }
                     } catch (e: Exception) {
                         // The browser stops reading when it has enough for now, or moves on
-                        Timber.d("Music: ${e.message}")
+                        Timber.i("Music: ${e.message}")
                         runCatching { x.sendResponseHeaders(502, -1) }
                     } finally {
                         x.close()

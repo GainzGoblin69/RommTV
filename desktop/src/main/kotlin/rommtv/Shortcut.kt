@@ -14,7 +14,7 @@ object Shortcut {
         if (!Dirs.isWindows) return
         thread(isDaemon = true, name = "shortcut") {
             runCatching {
-                if (!User32.INSTANCE.RegisterHotKey(null, 1, WinUser.MOD_CONTROL or WinUser.MOD_ALT, 'G'.code)) Timber.w("Another program uses Ctrl + Alt + G")
+                if (!User32.INSTANCE.RegisterHotKey(null, 1, WinUser.MOD_CONTROL or WinUser.MOD_ALT, 'G'.code)) Timber.i("Another program uses Ctrl + Alt + G")
                 val message = WinUser.MSG()
                 while (User32.INSTANCE.GetMessage(message, null, 0, 0) > 0) if (message.message == WinUser.WM_HOTKEY) onPress()
             }.onFailure { Timber.w(it, "No shortcut") }

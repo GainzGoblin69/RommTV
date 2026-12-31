@@ -277,7 +277,7 @@ class Guide(private val title: String, platform: String, romId: Int, private val
             }
             Thread.sleep(100)
         }
-        Timber.w("Guide: its window didn't show up")
+        Timber.i("Guide: its window didn't show up")
     }
 
     companion object {
