@@ -24,6 +24,9 @@ object Front {
     private interface Keys : StdCallLibrary {
         @Suppress("FunctionName")
         fun keybd_event(key: Byte, scan: Byte, flags: Int, extra: Long)
+
+        @Suppress("FunctionName")
+        fun mouse_event(flags: Int, x: Int, y: Int, data: Int, extra: Long)
     }
 
     private val keys by lazy { Native.load("user32", Keys::class.java, W32APIOptions.DEFAULT_OPTIONS) }
@@ -77,14 +80,29 @@ object Front {
     /** Blocking: brings another of this app's windows in front, for the controller and keyboard. */
     fun raise(w: Window) {
         if (!Dirs.isWindows) return
-        repeat(10) { turn ->
+        repeat(14) { turn ->
             runCatching {
-                if (!isFront(w)) bring(w, force = turn >= 1)
+                if (!isFront(w)) if (turn >= 3 && w.isShowing) click(w) else bring(w, force = turn == 2)
                 SwingUtilities.invokeAndWait { (w.mostRecentFocusOwner ?: w).requestFocus() }
             }.onFailure { Timber.w(it, "Couldn't bring the panel in front") }
             Thread.sleep(120)
             if (runCatching { isFront(w) }.getOrDefault(false) && KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner != null) return
         }
+    }
+
+    /**
+     * What always works, for a window that's above all others: Windows gives the front to what's clicked. In a corner
+     * where there's nothing to press, and the pointer goes back to where it was.
+     */
+    private fun click(w: Window) {
+        val rect = com.sun.jna.platform.win32.WinDef.RECT()
+        if (!User32.INSTANCE.GetWindowRect(handle(w), rect)) return
+        val was = com.sun.jna.platform.win32.WinDef.POINT().also { User32.INSTANCE.GetCursorPos(it) }
+        User32.INSTANCE.SetCursorPos((rect.right - 5).toLong(), (rect.top + 5).toLong())
+        keys.mouse_event(2, 0, 0, 0, 0)
+        keys.mouse_event(4, 0, 0, 0, 0)
+        Thread.sleep(40)
+        User32.INSTANCE.SetCursorPos(was.x.toLong(), was.y.toLong())
     }
 
     /** Back to the game. This app is in front now, so Windows lets it hand over. */
