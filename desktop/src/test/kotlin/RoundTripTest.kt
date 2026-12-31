@@ -149,6 +149,9 @@ class RoundTripTest {
 
         fun number() = File(Dirs.saves, "7").listFiles()!!.single { it.extension == "srm" }.readBytes()[0].toInt()
 
+        // The tests play faster than anyone could: what's told apart by time needs some time between
+        fun aMinuteLater() = File(Dirs.base, "states/7").listFiles()!!.filter { it.isFile }.forEach { it.setLastModified(it.lastModified() - 60_000) }
+
         play()
         assertEquals(0, number())
         assertEquals("Counter - PC autosave.state", server.states.single().name)
@@ -159,6 +162,7 @@ class RoundTripTest {
         assertEquals(1, server.states.size)
 
         // Without it, the game starts over with its save
+        aMinuteLater()
         rommtv.Settings.continuePlaying = false
         play()
         assertEquals(1, number())
@@ -177,7 +181,7 @@ class RoundTripTest {
 
         // A newer save from the website wins over the place here
         server.addSave(server.saves.last().bytes.copyOf().also { it[0] = 0x20 })
-        File(Dirs.base, "states/7").listFiles()!!.filter { it.isFile }.forEach { it.setLastModified(it.lastModified() - 60_000) }
+        aMinuteLater()
         play()
         assertEquals(0x21, number())
 
