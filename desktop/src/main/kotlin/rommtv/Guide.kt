@@ -301,11 +301,23 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                 }
                 move(found, area)
                 // Edge draws a title bar and edges of its own: those go off the screen and behind the panel
-                val sizes = JSONArray(text("JSON.stringify([outerWidth-innerWidth, outerHeight-innerHeight, devicePixelRatio])"))
-                val scale = sizes.getDouble(2)
-                val side = (sizes.getDouble(0) / 2 * scale).toInt().coerceIn(0, 40)
-                val top = (sizes.getDouble(1) * scale).toInt().coerceIn(0, 200) - side
-                move(found, Rectangle(area.x - side, area.y - top, area.width + 2 * side, area.height + top + side))
+                // It takes a moment to draw them again after the change above, so they're measured until they stay the same
+                var last = ""
+                var same = 0
+                for (turn in 1..20) {
+                    Thread.sleep(120)
+                    val measured = text("JSON.stringify([outerWidth-innerWidth, outerHeight-innerHeight, devicePixelRatio])")
+                    same = if (measured == last) same + 1 else 0
+                    if (same >= 5) break
+                    if (measured == last) continue
+                    last = measured
+                    val sizes = JSONArray(measured)
+                    val scale = sizes.getDouble(2)
+                    val side = (sizes.getDouble(0) / 2 * scale).toInt().coerceIn(0, 40)
+                    val top = ((sizes.getDouble(1) * scale).toInt() - side).coerceIn(0, 200)
+                    move(found, Rectangle(area.x - side, area.y - top, area.width + 2 * side, area.height + top + side))
+                }
+                Timber.i("Guide: edges $last")
                 Front.panelOnTop()
                 shown = area
                 return
