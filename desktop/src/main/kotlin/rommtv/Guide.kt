@@ -277,7 +277,7 @@ class Guide(private val title: String, platform: String, romId: Int, private val
     private fun move(window: HWND, to: Rectangle) {
         // Edge sometimes puts itself back once
         repeat(8) {
-            User32.INSTANCE.SetWindowPos(window, HWND(com.sun.jna.Pointer.createConstant(-1L)), to.x, to.y, to.width, to.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
+            User32.INSTANCE.SetWindowPos(window, HWND(com.sun.jna.Pointer.createConstant(-1L)), to.x, to.y, to.width, to.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW or 0x400) // also bigger than the screen
             Thread.sleep(60)
             if (rect(window) == to && User32.INSTANCE.IsWindowVisible(window)) return
         }

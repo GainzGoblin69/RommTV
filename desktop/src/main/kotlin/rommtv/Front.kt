@@ -80,14 +80,19 @@ object Front {
     /** Blocking: brings another of this app's windows in front, for the controller and keyboard. */
     fun raise(w: Window) {
         if (!Dirs.isWindows) return
-        repeat(14) { turn ->
+        repeat(16) { turn ->
             runCatching {
-                if (!isFront(w)) if (turn >= 3 && w.isShowing) click(w) else bring(w, force = turn == 2)
-                SwingUtilities.invokeAndWait { (w.mostRecentFocusOwner ?: w).requestFocus() }
+                // Without joining in with the game's window (see bring): one that's busy would hold this up
+                if (w.isShowing && !isFront(w)) if (turn % 3 == 0) User32.INSTANCE.SetForegroundWindow(handle(w)) else click(w)
+                SwingUtilities.invokeLater { if (runCatching { isFront(w) }.getOrDefault(false)) (w.mostRecentFocusOwner ?: w).requestFocus() }
             }.onFailure { Timber.w(it, "Couldn't bring the panel in front") }
-            Thread.sleep(120)
-            if (runCatching { isFront(w) }.getOrDefault(false) && KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner != null) return
+            Thread.sleep(150)
+            if (runCatching { isFront(w) }.getOrDefault(false) && KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner != null) {
+                Timber.i("The panel is in front after ${turn + 1}")
+                return
+            }
         }
+        Timber.i("The panel isn't in front: showing ${w.isShowing}, front ${runCatching { isFront(w) }}, focus ${KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner}")
     }
 
     /**
