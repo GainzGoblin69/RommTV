@@ -8,6 +8,7 @@ import com.swordfish.lemuroid.lib.library.CoreID
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.romm.RommClient
+import com.swordfish.lemuroid.lib.romm.RommException
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
 import com.swordfish.lemuroid.lib.romm.RommLocalSave
 import com.swordfish.lemuroid.lib.romm.RommPlaySession
@@ -88,7 +89,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                         message = "Couldn't get the newer save from RomM: ${it.message}"
                     }
             "upload" ->
-                runCatching { client.uploadSyncedSave(local!!, saveFile(game), device, overwrite = false) }
+                runCatching { client.uploadSyncedSave(local!!, saveFile(game), device, overwrite = true) }
                     .onSuccess { completed++ }
                     .onFailure {
                         failed++
@@ -182,6 +183,8 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
             if (op?.action == "upload") client.uploadSyncedSave(local, saveFile(game), device, overwrite = false)
         } catch (e: Throwable) {
             runCatching { client.completeSync(plan.sessionId, 0, 1, emptyList()) }
+            // RomM's newest save never was on this device
+            if ((e as? RommException)?.code == 409) return Waiting.BOTH_CHANGED
             throw e
         }
         runCatching { client.completeSync(plan.sessionId, if (op?.action == "upload") 1 else 0, 0, emptyList()) }
@@ -207,6 +210,7 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         plays: List<RommPlaySession>,
     ): Uploaded {
         val notes = mutableListOf<String>()
+        var problem: Throwable? = null
         var saveOk = false
         var reported = plays.isEmpty()
         val device = runCatching { deviceId() }.onFailure { Timber.e(it, "Couldn't register this TV") }.getOrNull()
@@ -222,13 +226,14 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 // The TV just played, so its save is the one to keep. If RomM's also changed meanwhile,
                 // RomM keeps that version in the slot's history.
                 if (local != null && (op?.action == "upload" || op?.action == "conflict")) {
-                    runCatching { client.uploadSyncedSave(local, saveFile(game), device, overwrite = op.action == "conflict") }
+                    runCatching { client.uploadSyncedSave(local, saveFile(game), device, overwrite = true) }
                         .onSuccess {
                             completed++
                             notes += "Your save was synced to RomM."
                         }.onFailure {
                             failed++
                             saveOk = false
+                            problem = it
                             Timber.e(it, "Save upload failed")
                         }
                 }
@@ -236,7 +241,10 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                     client.completeSync(plan.sessionId, completed, failed, plays)
                     reported = true
                 }.onFailure { Timber.e(it, "Couldn't close the sync session") }
-            }.onFailure { Timber.e(it, "Sync after play failed") }
+            }.onFailure {
+                problem = it
+                Timber.e(it, "Sync after play failed")
+            }
         }
         if (!reported) {
             runCatching { client.reportPlaySessions(device, plays) }
@@ -244,11 +252,16 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
                 .onFailure { Timber.e(it, "Couldn't report play time") }
         }
 
-        val states = runCatching { uploadStates(game, info, coreID) }.getOrElse { Timber.e(it, "State upload failed"); -1 }
+        val states = runCatching { uploadStates(game, info, coreID) }.getOrElse {
+            problem = problem ?: it
+            Timber.e(it, "State upload failed")
+            -1
+        }
         if (states > 0) notes += "$states save state${if (states == 1) "" else "s"} synced to RomM."
 
         val done = saveOk && states >= 0 && reported
-        if (!done) notes += "Couldn't reach RomM to sync everything. It's saved on this ${com.swordfish.lemuroid.lib.romm.Device.word} and will upload automatically when RomM is reachable."
+        val why = problem?.let { if (it is RommException) "RomM didn't take everything (${it.message?.trimEnd('.')})" else null } ?: "Couldn't reach RomM to sync everything"
+        if (!done) notes += "$why. It's saved on this ${com.swordfish.lemuroid.lib.romm.Device.word} and will upload automatically when RomM is reachable."
         return Uploaded(notes, done, reported)
     }
 
@@ -379,10 +392,18 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
             val name = "${game.title.take(60)} - ${com.swordfish.lemuroid.lib.romm.Device.word} ${if (index == 0) "autosave" else "slot $index"}.state"
             val known = prefs.getInt(stateKey(info.id, index, "id"), -1)
             val id =
-                if (known > 0 && client.updateState(known, name, bytes, null)) {
-                    known
-                } else {
-                    client.uploadState(info.id, emulator, name, bytes, null)
+                try {
+                    if (known > 0 && client.updateState(known, name, bytes, null)) {
+                        known
+                    } else {
+                        client.uploadState(info.id, emulator, name, bytes, null)
+                    }
+                } catch (e: RommException) {
+                    // Too big for the server (GameCube and Wii states can be over 100 MB): trying again won't help
+                    if (e.code != 413) throw e
+                    Timber.w(e, "The state is too big for RomM")
+                    prefs.edit().putString(stateKey(info.id, index, "hash"), hash).apply()
+                    continue
                 }
             prefs.edit().putInt(stateKey(info.id, index, "id"), id).putString(stateKey(info.id, index, "hash"), hash).apply()
             sent++

@@ -142,6 +142,7 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
                         mine == null -> "download"
                         theirs == null || synced[device] == theirs -> "upload"
                         synced[device] == mine -> "download"
+                        synced[device] == null -> "upload" // no history here: the newer one, which is the one just played
                         else -> "conflict"
                     }
                 val op = JSONObject().put("action", action).put("rom_id", 7).put("slot", "autosave").put("file_name", "x.srm")
@@ -169,6 +170,8 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
                     x.answer(200, state.bytes)
                 }
             }
+            path == "/api/saves" && query["overwrite"] != "true" && saves.isNotEmpty() && synced[query.getValue("device_id")] != md5(saves.last().bytes) ->
+                x.answer(409, "{\"detail\": \"Slot has a newer save since your last sync\"}".toByteArray())
             path == "/api/saves" -> {
                 // The one file in the multipart body
                 val text = String(body, Charsets.ISO_8859_1)

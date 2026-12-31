@@ -137,7 +137,8 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                 onFailure = {
                     Timber.w(it, "Sync after playing failed")
                     sync.setPending(rom.id, plays)
-                    "Couldn't reach RomM to sync your save. It's safe on this PC and will be sent the next time the app is open and RomM is reachable."
+                    val why = if (it is RommException) "RomM didn't take your save (${it.message?.trimEnd('.')})" else "Couldn't reach RomM to sync your save"
+                    "$why. It's safe on this PC and will be tried again while the app is open."
                 },
             )
         val session = retroArch.achievements

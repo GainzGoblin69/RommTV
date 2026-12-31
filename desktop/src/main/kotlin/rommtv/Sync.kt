@@ -63,7 +63,7 @@ class Sync(private val session: RommSession, private val client: RommClient) {
                 download(rom, console, game, op, plan.sessionId)
                 message = "Loaded your newest save from RomM."
             }
-            "upload" -> client.uploadSyncedSave(local!!, saveFile(rom.id, console, game), device, overwrite = false)
+            "upload" -> client.uploadSyncedSave(local!!, saveFile(rom.id, console, game), device, overwrite = true)
         }
         close(plan.sessionId, if (op == null) 0 else 1)
         return Before(null, message, op?.serverUpdatedAt?.let { Activity.time(it) }, op?.action == "download")
@@ -122,7 +122,7 @@ class Sync(private val session: RommSession, private val client: RommClient) {
         val plan = client.negotiate(device, rom.id, listOfNotNull(local), console.emulators)
         val op = plan.operations.firstOrNull { it.slot == SLOT && it.action != "no_op" }
         val sent = local != null && (op?.action == "upload" || op?.action == "conflict")
-        if (sent) client.uploadSyncedSave(local!!, saveFile(rom.id, console, game), device, overwrite = op!!.action == "conflict")
+        if (sent) client.uploadSyncedSave(local!!, saveFile(rom.id, console, game), device, overwrite = true)
         client.completeSync(plan.sessionId, if (sent) 1 else 0, 0, plays)
         return sent
     }

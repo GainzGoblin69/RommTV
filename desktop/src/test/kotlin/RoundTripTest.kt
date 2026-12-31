@@ -86,7 +86,7 @@ class RoundTripTest {
         assertEquals(0x2A, server.saves.last().bytes[0].toInt(), "The PC carried on from the phone's save")
 
         server.down = true
-        assertTrue("Couldn't reach RomM" in play())
+        assertTrue("didn't take your save" in play())
         assertEquals(setOf(7), sync.pending())
         server.down = false
         assertEquals(0, player.retryPending(listOf(rom)))
@@ -191,6 +191,16 @@ class RoundTripTest {
         assertEquals(0, number(), "Started from the picked state")
         play(pick = com.swordfish.lemuroid.lib.romm.RommSave(server.saves.last { it.bytes[0].toInt() == 0x21 }.id, "x.srm", 1, "gambatte", "autosave", ""))
         assertEquals(0x22, number(), "A picked save starts from the save")
+
+        // A PC that never synced this game picks an old save, while the newest in RomM is another device's
+        val other = RommSession().apply { signIn(server.url, "secret", "pc-2") }
+        val saves = server.saves.size
+        val fresh = Player(RommClient(other), GameFiles(RommClient(other)), retroArch, Sync(other, RommClient(other)))
+        val old = com.swordfish.lemuroid.lib.romm.RommSave(server.saves.first().id, "x.srm", 1, "gambatte", "autosave", "")
+        val said = fresh.play(rom, console, { _, _, _ -> }, { error("No choice expected") }, old)
+        assertTrue("synced to RomM" in said, said)
+        assertTrue(server.saves.size > saves)
+        assertEquals(number(), server.saves.last().bytes[0].toInt())
 
         // A state from RetroArch's menu, where it used to be put
         val auto = File(Dirs.base, "states/7").listFiles()!!.single { it.name.endsWith(".state.auto") }

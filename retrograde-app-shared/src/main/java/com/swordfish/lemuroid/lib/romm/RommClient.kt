@@ -805,7 +805,10 @@ class RommClient(private val session: RommSession) {
         execute(authed(Request.Builder().url(target)).post(body.toString().toRequestBody(JSON)).build()).close()
     }
 
-    /** Uploads this TV's save into a slot, the same way the web player does. */
+    /**
+     * Uploads this TV's save into a slot, the same way the web player does. Without [overwrite] RomM refuses (409) when
+     * the slot's newest save never was on this device. With it the save becomes the newest, and the others stay in RomM's history.
+     */
     fun uploadSyncedSave(
         local: RommLocalSave,
         file: File,
