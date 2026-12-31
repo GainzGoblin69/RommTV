@@ -34,7 +34,7 @@ fun main(args: Array<String>) {
     Gamepad.start()
     Sounds.load()
     Shortcut.listen()
-    if (args.none { it == "--picture" || it == "--front-test" }) JoyCons.open()
+    if (args.none { it == "--picture" || it == "--front-test" || it == "--panel-test" }) JoyCons.open()
     // The build checks the packaged app really opens: it takes a picture of itself and closes
     // Also for the build: another program's window opens in front and closes, as a game's does
     val front = args.indexOf("--front-test").takeIf { it >= 0 }?.let { File(args[it + 1]) }
@@ -49,6 +49,7 @@ fun main(args: Array<String>) {
                     Gamepad.onPanel = it::togglePanel
                     if (it.signedIn) it.load()
                     if (picture == null) it.watchForUpdates()
+                    args.indexOf("--panel-test").takeIf { i -> i >= 0 }?.let { i -> FrontTest.panel(File(args[i + 1]), it) }
                 }
             }
         val icon = remember { BitmapPainter(ImageIO.read(Version::class.java.getResource("/icon.png")).toComposeImageBitmap()) }
