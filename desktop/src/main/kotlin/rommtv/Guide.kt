@@ -254,25 +254,47 @@ class Guide(private val title: String, platform: String, romId: Int, private val
         }
     }
 
-    /** Where Edge's window goes, in real pixels. It stays above the game. */
+    private fun rect(w: HWND) = com.sun.jna.platform.win32.WinDef.RECT().also { User32.INSTANCE.GetWindowRect(w, it) }.let { Rectangle(it.left, it.top, it.right - it.left, it.bottom - it.top) }
+
+    /** Edge has several windows, most of them empty ones for its own use. The page is in the biggest. */
+    private fun find(): HWND? {
+        val pids = edge.pids()
+        val mine = mutableListOf<HWND>()
+        User32.INSTANCE.EnumWindows({ w: HWND, _ ->
+            val owner = IntByReference()
+            User32.INSTANCE.GetWindowThreadProcessId(w, owner)
+            val kind = CharArray(64).also { User32.INSTANCE.GetClassName(w, it, 64) }.concatToString().substringBefore('\u0000')
+            if (owner.value.toLong() in pids && kind.startsWith("Chrome_WidgetWin") && User32.INSTANCE.IsWindowVisible(w)) mine += w
+            true
+        }, null)
+        return mine.maxByOrNull { w -> rect(w).let { it.width * it.height } }?.takeIf { rect(it).width > 200 }
+    }
+
+    /** Where Edge's window is now, for the build's own test. */
+    fun bounds(): Rectangle? = window?.let { rect(it) }
+
+    /** Where Edge's window goes, in real pixels. It stays above the game, and isn't in the taskbar. */
     private fun place(area: Rectangle) {
         if (!Dirs.isWindows) return
-        val pid = edge.pid?.toInt() ?: return
-        repeat(40) {
-            var mine: HWND? = window
-            if (mine == null) User32.INSTANCE.EnumWindows({ w: HWND, _ ->
-                val owner = IntByReference()
-                User32.INSTANCE.GetWindowThreadProcessId(w, owner)
-                val kind = CharArray(64).also { User32.INSTANCE.GetClassName(w, it, 64) }.concatToString().trimEnd('\u0000')
-                if (owner.value == pid && User32.INSTANCE.IsWindowVisible(w) && kind.startsWith("Chrome_WidgetWin")) mine = w
-                mine == null
-            }, null)
-            val window = mine
-            this.window = window
-            if (window != null) {
-                val style = User32.INSTANCE.GetWindowLong(window, WinUser.GWL_STYLE)
-                User32.INSTANCE.SetWindowLong(window, WinUser.GWL_STYLE, style and (WinUser.WS_CAPTION or WinUser.WS_THICKFRAME).inv())
-                User32.INSTANCE.SetWindowPos(window, HWND(com.sun.jna.Pointer.createConstant(-1)), area.x, area.y, area.width, area.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
+        val user = User32.INSTANCE
+        repeat(60) {
+            val found = window ?: find()
+            if (found != null) {
+                val fresh = window == null
+                window = found
+                if (fresh) {
+                    user.ShowWindow(found, WinUser.SW_HIDE)
+                    user.SetWindowLong(found, WinUser.GWL_STYLE, user.GetWindowLong(found, WinUser.GWL_STYLE) and (WinUser.WS_CAPTION or WinUser.WS_THICKFRAME).inv())
+                    // A tool's window: not in the taskbar or Alt + Tab
+                    user.SetWindowLong(found, WinUser.GWL_EXSTYLE, user.GetWindowLong(found, WinUser.GWL_EXSTYLE) and 0x40000.inv() or 0x80)
+                }
+                // Edge sometimes puts itself back once
+                repeat(8) {
+                    user.SetWindowPos(found, HWND(com.sun.jna.Pointer.createConstant(-1)), area.x, area.y, area.width, area.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
+                    Thread.sleep(60)
+                    if (rect(found) == area && user.IsWindowVisible(found)) return
+                }
+                Timber.i("Guide: its window is at ${rect(found)}, not $area")
                 return
             }
             Thread.sleep(100)

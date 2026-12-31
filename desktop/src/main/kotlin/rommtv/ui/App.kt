@@ -150,7 +150,7 @@ fun App(state: AppState) {
             }
             if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null || state.music)
             state.news?.let { news ->
-                Selectable(Modifier.align(Alignment.TopCenter).padding(top = 14.dp).width(620.dp), Gold.Ink, Gold.Deep, onClick = { state.openNews(news) }) {
+                Selectable(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).width(620.dp), Gold.Ink, Gold.Deep, onClick = { state.openNews(news) }) {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(3.dp)) {
                         Text(news.title, color = Gold.Bright, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text(news.text, color = Look.Words, fontSize = 15.sp, lineHeight = 20.sp)

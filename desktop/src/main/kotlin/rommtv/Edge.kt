@@ -32,7 +32,8 @@ class Edge(private val name: String, private vararg val options: String) {
     private val events = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "edge-$name").apply { isDaemon = true } }
 
     val isOpen get() = process?.isAlive == true && socket != null
-    val pid get() = process?.pid()
+
+    fun pids(): Set<Long> = process?.let { p -> (p.descendants().map { it.pid() }.toList() + p.pid()).toSet() }.orEmpty()
 
     /** Blocking. */
     @Synchronized
