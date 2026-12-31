@@ -123,7 +123,7 @@ object Receipt {
         pair("AMOUNT DUE", "IN FULL", 36f, true)
         rows += Row.Rule(false)
         space(10f)
-        text("Payment is due upon receipt. No refunds, no rematches until paid.", 26f, center = true, color = FADED)
+        text("Payment is due upon receipt. Late payment may result in a severe \"gay guy\" status on your account.", 26f, center = true, color = FADED)
         space(16f)
         rows += Row.Barcode(number(lines))
         text(number(lines), 26f, center = true, color = FADED)

@@ -137,6 +137,9 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     /** Something new about a contract, shown for a while. */
     var news by mutableStateOf<ContractNews.Notice?>(null)
 
+    /** Cancelled a running contract in the last month. */
+    var gayGuy by mutableStateOf(false)
+
     /** Contracts waiting for your answer. */
     var invites by mutableStateOf(0)
 
@@ -159,6 +162,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
                         val key = account.webKey
                         if (key != null && all.filter { it.active && it.involves(account.username) }.count { Contracts.checkFinish(it, Contracts.standings(key, it)) } > 0) all = Contracts.fetch()
                         invites = all.count { it.awaitingAnswerFrom(account.username) && !it.cancelled }
+                        gayGuy = Contracts.isGayGuy(all, account.username)
                         ContractNews.fresh("popup", account.username, all, key)
                     }
                 }.onSuccess { fresh ->

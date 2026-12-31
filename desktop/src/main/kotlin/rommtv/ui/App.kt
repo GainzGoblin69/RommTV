@@ -221,7 +221,10 @@ private fun TopBar(state: AppState, button: FocusRequester) {
             Selectable(color = Color.Transparent, onClick = { state.openRa() }) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                     Badge(state, "${RaWeb.MEDIA}/UserPic/${account.username}.png", 30)
-                    Text(account.username, color = Look.Words, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Column {
+                        Text(account.username, color = Look.Words, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        if (state.gayGuy) GayGuyTag()
+                    }
                     if (state.invites > 0) {
                         Text("${state.invites}", Modifier.clip(CircleShape).background(Gold.Bright).padding(horizontal = 8.dp, vertical = 2.dp), color = Gold.Ink, fontSize = 13.sp, fontWeight = FontWeight.Black)
                     }

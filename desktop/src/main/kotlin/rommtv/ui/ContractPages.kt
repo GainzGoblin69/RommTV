@@ -172,6 +172,21 @@ private fun ContractCover(state: AppState, url: String?, modifier: Modifier) =
         if (!url.isNullOrBlank()) Cover(state.session, url, Modifier.fillMaxSize())
     }
 
+/** "aka gay guy", in rainbow letters. */
+@Composable
+fun GayGuyTag(size: Int = 13) =
+    Text(
+        "aka gay guy",
+        style =
+            androidx.compose.ui.text.TextStyle(
+                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF0A84FF), Color(0xFFAF52DE))),
+                fontSize = size.sp,
+                fontWeight = FontWeight.Black,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+            ),
+        maxLines = 1,
+    )
+
 @Composable
 fun ContractStamp() =
     Text(
@@ -296,7 +311,7 @@ fun ContractPage(state: AppState, contract: Contracts.Contract, key: String, use
     }
     if (cancelling) {
         Question(state, Look.Danger, "Cancel this contract?", { cancelling = false }) { focus ->
-            Text(if (c.started) "The clock is already running, so everyone in it will see that you called it off early." else "Nothing's started yet, so calling it off now is free.", color = Look.Words, fontSize = 17.sp, lineHeight = 24.sp)
+            Text(if (c.started) "Are you sure you want to cancel? You will be considered a gay guy for 1 month." else "Nothing's started yet, so calling it off now is free.", color = Look.Words, fontSize = 17.sp, lineHeight = 24.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GoldPill("Keep the contract", Modifier.focusRequester(focus)) { cancelling = false }
                 Pill(if (busy) "Cancelling…" else "Yes, cancel it", color = Look.Danger) {

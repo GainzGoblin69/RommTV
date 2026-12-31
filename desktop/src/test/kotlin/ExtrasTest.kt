@@ -80,6 +80,8 @@ class ExtrasTest {
             Contracts.cancel(c, "Friendly")
             c = Contracts.fetch().single()
             assertEquals("Friendly", c.cancelledBy)
+            assertTrue(Contracts.isGayGuy(listOf(c), "friendly"), "Called off while it ran")
+            assertFalse(Contracts.isGayGuy(listOf(c), "Tester"))
             Contracts.create("Tester", listOf("Fan"), 7, 55, "Turbo Fox", "Game Boy", null, Contracts.HOUR, "A round")
             val second = Contracts.fetch().first { !it.cancelled }
             Contracts.cancel(second, "Tester")

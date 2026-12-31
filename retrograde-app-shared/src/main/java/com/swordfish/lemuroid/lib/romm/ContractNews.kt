@@ -98,7 +98,7 @@ object ContractNews {
         me: String,
         contracts: List<Contracts.Contract>,
         key: String?,
-        early: String = "It had already started.",
+        early: String = "They're officially a gay guy for the next month.",
     ): List<Notice> {
         val firstTime = !seenFile(kind).exists()
         val done = seen(kind)

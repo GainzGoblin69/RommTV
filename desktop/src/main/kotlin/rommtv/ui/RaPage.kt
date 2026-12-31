@@ -233,6 +233,7 @@ private fun RaProfile(state: AppState, place: RaPlace, webKey: String, account: 
         item {
             Header(state, last?.ingameUrl, p.picUrl) {
                 Text(p.user, color = Look.Words, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                if (remember(p.user) { Contracts.isGayGuy(Contracts.cached(), p.user) }) GayGuyTag(18)
                 if (p.memberSince.isNotBlank()) Text("Joined ${RaWeb.prettyDate(p.memberSince)}", color = Look.Quiet, fontSize = 15.sp)
                 if (p.motto.isNotBlank()) Text(p.motto, color = Look.Words, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,7 +346,10 @@ private fun LazyListScope.friends(state: AppState, rows: Rows, place: RaPlace) {
         rows.Entry("f" + f.user, { state.openRa(f.user) }) {
             Badge(state, f.picUrl, 64)
             Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                Text(f.user, color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(f.user, color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (remember(f.user) { Contracts.isGayGuy(Contracts.cached(), f.user) }) GayGuyTag()
+                }
                 Text("${f.points} hardcore  ·  ${f.softcorePoints} softcore points", color = Look.Quiet, fontSize = 14.sp)
                 val both = f.iFollow && f.followsMe
                 Text(if (both) "Friends: you follow each other" else if (f.iFollow) "You follow them" else "Follows you", color = if (both) Look.Lime else Look.Quiet, fontSize = 14.sp)

@@ -581,4 +581,21 @@ object Contracts {
         val everyone = if (contract.started) contract.participants else contract.players
         return if (contract.involves(me)) "You vs ${others.joinToString(", ")}" else everyone.joinToString(" vs ")
     }
+
+    private const val SHAME_DAYS = 30L
+
+    /**
+     * Cancelling a contract after the clock started makes you a gay guy for a month (a compliment among friends).
+     * True while that month lasts, from the last fetch.
+     */
+    fun isGayGuy(
+        contracts: List<Contract>,
+        user: String?,
+    ): Boolean {
+        if (user == null) return false
+        val since = System.currentTimeMillis() - SHAME_DAYS * DAY
+        return contracts.any { c ->
+            c.cancelledBy.equals(user, ignoreCase = true) && c.started && c.cancelledAt >= c.start && c.cancelledAt > since
+        }
+    }
 }

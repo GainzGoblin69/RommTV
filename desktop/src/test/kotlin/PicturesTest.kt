@@ -379,6 +379,7 @@ class PicturesTest {
             ra!!.draft.step = 3
         }
         picture("9q-game-contract", page = { GamePage(it, roms[4], withRa to history) }) { news = null }
+        picture("9q2-label") { gayGuy = true }
         picture("9r-news") { news = com.swordfish.lemuroid.lib.romm.ContractNews.Notice("k", 50, "Friendly challenged you to a contract", "Star Courier for 1 week. Payout: Loser buys a pitcher. Open it to accept or decline.") }
         val over = contract.first { it.started }
         val lines = listOf(rommtv.Receipt.Line(over, listOf(Contracts.Standing("Tester", 9, 12, "milestones", 1L, ""), Contracts.Standing("Friendly", 6, 12, "milestones", 1L, ""))))

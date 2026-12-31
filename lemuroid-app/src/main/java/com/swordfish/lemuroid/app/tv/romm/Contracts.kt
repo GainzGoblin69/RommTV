@@ -30,23 +30,6 @@ object ContractColors {
     val GoldInk = Color(0xFF241A02)
 }
 
-private const val SHAME_DAYS = 30L
-
-/**
- * Cancelling a contract after the clock started makes you a gay guy for a month (a compliment among friends).
- * True while that month lasts, from the last fetch.
- */
-fun Contracts.isGayGuy(
-    contracts: List<Contracts.Contract>,
-    user: String?,
-): Boolean {
-    if (user == null) return false
-    val since = System.currentTimeMillis() - SHAME_DAYS * Contracts.DAY
-    return contracts.any { c ->
-        c.cancelledBy.equals(user, ignoreCase = true) && c.started && c.cancelledAt >= c.start && c.cancelledAt > since
-    }
-}
-
 // ---- shared pieces
 
 /** The gold "CONTRACTED" stamp shown above a contracted game's cover. */

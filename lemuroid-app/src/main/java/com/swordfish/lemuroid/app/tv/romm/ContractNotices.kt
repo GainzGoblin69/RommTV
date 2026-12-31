@@ -39,7 +39,7 @@ object ContractNotices {
         me: String,
         contracts: List<Contracts.Contract>,
         key: String?,
-    ): List<ContractNews.Notice> = ContractNews.fresh(kind, me, contracts, key, early = "They're officially a gay guy for the next month.")
+    ): List<ContractNews.Notice> = ContractNews.fresh(kind, me, contracts, key)
 
     /** Invitations waiting for your answer. */
     fun invitesFor(
