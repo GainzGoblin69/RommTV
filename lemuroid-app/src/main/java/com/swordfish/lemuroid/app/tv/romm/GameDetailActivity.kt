@@ -66,6 +66,7 @@ import com.swordfish.lemuroid.app.shared.main.GameLaunchTaskHandler
 import com.swordfish.lemuroid.app.tv.channel.ChannelUpdateWork
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommAchievement
 import com.swordfish.lemuroid.lib.romm.RommClient
@@ -222,10 +223,10 @@ class GameDetailActivity : ComponentActivity() {
     private fun refreshContract(loaded: Game) {
         val me = RetroAchievementsAccount.load(applicationContext)?.username ?: return
         val romId = RommSync.romId(loaded) ?: return
-        contract = Contracts.forGame(this, romId, me)
+        contract = Contracts.forGame(romId, me)
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@GameDetailActivity) } }
-            contract = Contracts.forGame(this@GameDetailActivity, romId, me)
+            withContext(Dispatchers.IO) { runCatching { Contracts.fetch() } }
+            contract = Contracts.forGame(romId, me)
         }
     }
 
@@ -1014,7 +1015,7 @@ class GameDetailActivity : ComponentActivity() {
                                     .width(196.dp)
                                     .height(260.dp)
                                     .onFocusChanged { coverFocused = it.isFocused }
-                                    .border(if (coverFocused) 5.dp else 3.dp, if (coverFocused) Color.White else Contracts.Gold, RoundedCornerShape(12.dp))
+                                    .border(if (coverFocused) 5.dp else 3.dp, if (coverFocused) Color.White else ContractColors.Gold, RoundedCornerShape(12.dp))
                                     .padding(3.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .tapClickable { showContract = true },
@@ -1038,7 +1039,7 @@ class GameDetailActivity : ComponentActivity() {
                                         (if (c.awaitingAnswerFrom(me)) "waiting for your answer" else "waiting for ${c.waitingOn.joinToString(", ")}") +
                                         "  ·  ${Contracts.durationName(c.duration)} once accepted  ·  Payout: ${c.reward}"
                                 },
-                                color = Contracts.Gold,
+                                color = ContractColors.Gold,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
@@ -1688,7 +1689,7 @@ class GameDetailActivity : ComponentActivity() {
             if (key == null) return@LaunchedEffect
             while (true) {
                 standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, c) }.getOrNull() } ?: standings
-                standings?.let { st -> withContext(Dispatchers.IO) { Contracts.checkFinish(this@GameDetailActivity, c, st) } }
+                standings?.let { st -> withContext(Dispatchers.IO) { Contracts.checkFinish(c, st) } }
                 kotlinx.coroutines.delay(30_000)
             }
         }
@@ -1706,7 +1707,7 @@ class GameDetailActivity : ComponentActivity() {
                     .width(620.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Ground)
-                    .border(2.dp, Contracts.Gold, RoundedCornerShape(16.dp))
+                    .border(2.dp, ContractColors.Gold, RoundedCornerShape(16.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

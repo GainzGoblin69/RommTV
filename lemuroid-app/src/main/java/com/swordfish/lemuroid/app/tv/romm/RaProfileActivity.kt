@@ -57,6 +57,7 @@ import androidx.compose.ui.composed
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import coil.compose.AsyncImage
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RaWeb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -105,12 +106,12 @@ class RaProfileActivity : ComponentActivity() {
         // Opened from a contract notice: straight to that contract
         val wanted = remember { intent.getIntExtra(ContractNotices.EXTRA_CONTRACT, -1) }
         var contract by remember {
-            mutableStateOf(if (wanted > 0) Contracts.cached(this@RaProfileActivity).firstOrNull { it.collectionId == wanted } else null)
+            mutableStateOf(if (wanted > 0) Contracts.cached().firstOrNull { it.collectionId == wanted } else null)
         }
         LaunchedEffect(wanted) {
             if (wanted > 0 && contract == null) {
                 contract =
-                    withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) }.getOrNull() }
+                    withContext(Dispatchers.IO) { runCatching { Contracts.fetch() }.getOrNull() }
                         ?.firstOrNull { it.collectionId == wanted }
             }
         }
@@ -280,13 +281,13 @@ class RaProfileActivity : ComponentActivity() {
                 runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
             }
             while (true) {
-                withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }
+                withContext(Dispatchers.IO) { runCatching { Contracts.fetch() } }
                     .onSuccess {
                         contracts = it
                         contractsNote = null
                     }
                     .onFailure {
-                        if (contracts == null) contracts = Contracts.cached(this@RaProfileActivity)
+                        if (contracts == null) contracts = Contracts.cached()
                         contractsNote = "Couldn't reach your RomM server: ${it.message ?: "no connection"}"
                     }
                 val list = contracts.orEmpty()
@@ -294,7 +295,7 @@ class RaProfileActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) {
                         list.filter { it.started && !it.past }.associate { c ->
                             val st = runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList())
-                            Contracts.checkFinish(this@RaProfileActivity, c, st)
+                            Contracts.checkFinish(c, st)
                             c.collectionId to st
                         }
                     }
@@ -355,7 +356,7 @@ class RaProfileActivity : ComponentActivity() {
                     Spacer(Modifier.width(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(p.user, color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        if (remember(p.user) { Contracts.isGayGuy(Contracts.cached(this@RaProfileActivity), p.user) }) GayGuyTag(fontSize = 18.sp)
+                        if (remember(p.user) { Contracts.isGayGuy(Contracts.cached(), p.user) }) GayGuyTag(fontSize = 18.sp)
                         if (p.memberSince.isNotBlank()) Text("Joined ${RaWeb.prettyDate(p.memberSince)}", color = Quiet, fontSize = 13.sp)
                         if (p.motto.isNotBlank()) Text(p.motto, color = TextColor, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -522,7 +523,7 @@ class RaProfileActivity : ComponentActivity() {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(f.user, color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                if (remember(f.user) { Contracts.isGayGuy(Contracts.cached(this@RaProfileActivity), f.user) }) {
+                                if (remember(f.user) { Contracts.isGayGuy(Contracts.cached(), f.user) }) {
                                     Spacer(Modifier.width(10.dp))
                                     GayGuyTag()
                                 }
@@ -607,14 +608,14 @@ class RaProfileActivity : ComponentActivity() {
                 Text(Contracts.versus(c, user), color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 when {
                     c.awaitingAnswerFrom(user) ->
-                        Text("You're invited: open it to accept or decline", color = Contracts.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("You're invited: open it to accept or decline", color = ContractColors.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     c.pending ->
                         Text("Waiting for ${c.waitingOn.joinToString(", ")} to answer", color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         Contracts.timeLeft(c),
-                        color = if (c.active) Contracts.Gold else Quiet,
+                        color = if (c.active) ContractColors.Gold else Quiet,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -625,7 +626,7 @@ class RaProfileActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (s.user.equals(user, ignoreCase = true)) "You" else s.user,
-                            color = if (s === leader) Contracts.Gold else TextColor,
+                            color = if (s === leader) ContractColors.Gold else TextColor,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -647,7 +648,7 @@ class RaProfileActivity : ComponentActivity() {
     ) {
         Box(
             modifier
-                .border(3.dp, Contracts.Gold, RoundedCornerShape(8.dp))
+                .border(3.dp, ContractColors.Gold, RoundedCornerShape(8.dp))
                 .padding(3.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Raised),
@@ -680,15 +681,15 @@ class RaProfileActivity : ComponentActivity() {
         LaunchedEffect(contract.collectionId, refresh) {
             while (true) {
                 // Fresh answers from the server, then everyone's progress once it has started
-                withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }.getOrNull()
+                withContext(Dispatchers.IO) { runCatching { Contracts.fetch() } }.getOrNull()
                     ?.firstOrNull { it.collectionId == contract.collectionId }
                     ?.let { current = it }
                 if (current.started) {
                     standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, current) }.getOrNull() } ?: standings
                     // Someone hit 100%: end it now for everyone
                     val now = standings
-                    if (now != null && withContext(Dispatchers.IO) { Contracts.checkFinish(this@RaProfileActivity, current, now) }) {
-                        withContext(Dispatchers.IO) { runCatching { Contracts.fetch(this@RaProfileActivity) } }.getOrNull()
+                    if (now != null && withContext(Dispatchers.IO) { Contracts.checkFinish(current, now) }) {
+                        withContext(Dispatchers.IO) { runCatching { Contracts.fetch() } }.getOrNull()
                             ?.firstOrNull { it.collectionId == contract.collectionId }
                             ?.let { current = it }
                         standings = withContext(Dispatchers.IO) { runCatching { Contracts.standings(key, current) }.getOrNull() } ?: standings
@@ -736,7 +737,7 @@ class RaProfileActivity : ComponentActivity() {
                 }
                 acceptAnyway = false
                 headStart = null
-                withContext(Dispatchers.IO) { runCatching { Contracts.answer(this@RaProfileActivity, c, user, accept, mine) } }
+                withContext(Dispatchers.IO) { runCatching { Contracts.answer(c, user, accept, mine) } }
                     .onSuccess {
                         status = null
                         refresh++
@@ -787,7 +788,7 @@ class RaProfileActivity : ComponentActivity() {
                             if (busy) return@Chip
                             busy = true
                             scope.launch {
-                                withContext(Dispatchers.IO) { runCatching { Contracts.markPaid(this@RaProfileActivity, c, user) } }
+                                withContext(Dispatchers.IO) { runCatching { Contracts.markPaid(c, user) } }
                                     .onSuccess { refresh++ }
                                     .onFailure { status = "Couldn't mark it paid: ${it.message ?: "no connection"}" }
                                 busy = false
@@ -820,7 +821,7 @@ class RaProfileActivity : ComponentActivity() {
                         .width(600.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Ground)
-                        .border(2.dp, Contracts.Gold, RoundedCornerShape(16.dp))
+                        .border(2.dp, ContractColors.Gold, RoundedCornerShape(16.dp))
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -881,7 +882,7 @@ class RaProfileActivity : ComponentActivity() {
                             busy = true
                             scope.launch {
                                 val removed = c.isCreator(user) && c.accepted.isEmpty()
-                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(this@RaProfileActivity, c, user) } }
+                                withContext(Dispatchers.IO) { runCatching { Contracts.cancel(c, user) } }
                                     .onSuccess {
                                         confirmCancel = false
                                         if (removed) onBack() else refresh++
@@ -915,7 +916,7 @@ class RaProfileActivity : ComponentActivity() {
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.width(160.dp),
                     )
-                    Text(p.describe(), color = if (p.fresh) Lime else Contracts.Gold, fontSize = 15.sp)
+                    Text(p.describe(), color = if (p.fresh) Lime else ContractColors.Gold, fontSize = 15.sp)
                 }
                 if (p.total > 0) {
                     Box(Modifier.padding(start = 160.dp).width(260.dp)) { ContractBar(p.earned.toFloat() / p.total, !p.fresh) }
@@ -946,7 +947,7 @@ class RaProfileActivity : ComponentActivity() {
             candidates = null
             candidates =
                 withContext(Dispatchers.IO) {
-                    val all = runCatching { Contracts.fetch(this@RaProfileActivity) }.getOrElse { Contracts.cached(this@RaProfileActivity) }
+                    val all = runCatching { Contracts.fetch() }.getOrElse { Contracts.cached() }
                     // Finished, not paid yet, and you were in it
                     all.filter { c -> c.finished && !c.paid && c.participants.any { it.equals(user, ignoreCase = true) } }
                         .sortedByDescending { it.end }
@@ -1023,7 +1024,7 @@ class RaProfileActivity : ComponentActivity() {
                             scope.launch {
                                 val result =
                                     withContext(Dispatchers.IO) {
-                                        runCatching { lines.forEach { Contracts.markPaid(this@RaProfileActivity, it.contract, user) } }
+                                        runCatching { lines.forEach { Contracts.markPaid(it.contract, user) } }
                                     }
                                 busy = false
                                 result.onSuccess {
@@ -1056,7 +1057,7 @@ class RaProfileActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                Text("SEND A RECEIPT", color = Contracts.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("SEND A RECEIPT", color = ContractColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Which contracts are owed?", color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Finished contracts that haven't been paid. Pick one or more and RomM TV makes an official receipt to send the loser.",
@@ -1117,12 +1118,12 @@ class RaProfileActivity : ComponentActivity() {
                                             winner.equals(user, ignoreCase = true) -> "You won  ·  ${line.losers.joinToString(", ")} owes: ${c.reward}"
                                             else -> "$winner won  ·  owed: ${c.reward}"
                                         },
-                                        color = Contracts.Gold,
+                                        color = ContractColors.Gold,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
-                                Text(if (on) "✓ On receipt" else "Add", color = if (on) Contracts.Gold else Quiet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(if (on) "✓ On receipt" else "Add", color = if (on) ContractColors.Gold else Quiet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1178,7 +1179,6 @@ class RaProfileActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) {
                         runCatching {
                             Contracts.create(
-                                this@RaProfileActivity,
                                 creator = user,
                                 players = people.toList(),
                                 romId = pick.romId,
@@ -1233,7 +1233,7 @@ class RaProfileActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                Text("NEW CONTRACT  ·  STEP ${step + 1} OF 4", color = Contracts.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("NEW CONTRACT  ·  STEP ${step + 1} OF 4", color = ContractColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text(titles[step], color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 val summary =
                     listOfNotNull(
@@ -1271,7 +1271,7 @@ class RaProfileActivity : ComponentActivity() {
                             AsyncImage("${RaWeb.MEDIA}/UserPic/$name.png", null, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
                             Spacer(Modifier.width(14.dp))
                             Text(name, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(if (on) "✓ In" else "Add", color = if (on) Contracts.Gold else Quiet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(if (on) "✓ In" else "Add", color = if (on) ContractColors.Gold else Quiet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1285,8 +1285,8 @@ class RaProfileActivity : ComponentActivity() {
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Contracts.GoldInk)
-                                    .border(2.dp, Contracts.Gold, RoundedCornerShape(14.dp))
+                                    .background(ContractColors.GoldInk)
+                                    .border(2.dp, ContractColors.Gold, RoundedCornerShape(14.dp))
                                     .padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -1476,7 +1476,7 @@ class RaProfileActivity : ComponentActivity() {
         Box(
             modifier
                 .onFocusChanged { focused = it.hasFocus }
-                .border(2.dp, if (focused) Contracts.Gold else Line, RoundedCornerShape(10.dp))
+                .border(2.dp, if (focused) ContractColors.Gold else Line, RoundedCornerShape(10.dp))
                 .clip(RoundedCornerShape(10.dp))
                 .background(Raised)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1487,7 +1487,7 @@ class RaProfileActivity : ComponentActivity() {
                 onValueChange = onChange,
                 singleLine = true,
                 textStyle = TextStyle(color = TextColor, fontSize = 16.sp),
-                cursorBrush = SolidColor(Contracts.Gold),
+                cursorBrush = SolidColor(ContractColors.Gold),
                 keyboardOptions =
                     androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = if (numbers) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
@@ -1718,8 +1718,8 @@ class RaProfileActivity : ComponentActivity() {
         val background =
             when {
                 danger -> Color(0xFFC62828)
-                gold && highlight -> Contracts.Gold
-                gold -> Contracts.GoldDeep
+                gold && highlight -> ContractColors.Gold
+                gold -> ContractColors.GoldDeep
                 highlight -> Green
                 else -> Raised
             }
@@ -1736,7 +1736,7 @@ class RaProfileActivity : ComponentActivity() {
         ) {
             Text(
                 text,
-                color = if (gold && highlight) Contracts.GoldInk else TextColor,
+                color = if (gold && highlight) ContractColors.GoldInk else TextColor,
                 fontSize = 15.sp,
                 fontWeight = if (gold) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,

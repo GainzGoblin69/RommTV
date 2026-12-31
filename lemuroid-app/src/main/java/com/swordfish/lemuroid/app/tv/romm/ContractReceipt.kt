@@ -1,5 +1,6 @@
 package com.swordfish.lemuroid.app.tv.romm
 
+import com.swordfish.lemuroid.lib.romm.Contracts
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent

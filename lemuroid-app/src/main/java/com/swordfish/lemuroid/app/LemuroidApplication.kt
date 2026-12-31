@@ -27,6 +27,8 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
         super.onCreate()
         com.swordfish.lemuroid.lib.romm.Device.init(this)
         com.swordfish.lemuroid.lib.romm.RaWeb.product = com.swordfish.lemuroid.app.tv.romm.RetroAchievementsAccount.product
+        com.swordfish.lemuroid.lib.romm.Contracts.romm = { com.swordfish.lemuroid.lib.romm.RommClient(com.swordfish.lemuroid.lib.romm.RommSession(this)) }
+        com.swordfish.lemuroid.lib.romm.Contracts.folder = { filesDir }
 
         val initializeComponent =
             if (isMainProcess()) {

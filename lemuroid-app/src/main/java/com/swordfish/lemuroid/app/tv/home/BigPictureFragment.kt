@@ -64,6 +64,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import coil.compose.AsyncImage
+import com.swordfish.lemuroid.app.tv.romm.isGayGuy
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.GameInteractor
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
@@ -328,18 +329,17 @@ class BigPictureFragment : Fragment() {
     private fun checkContracts() {
         val context = context?.applicationContext ?: return
         val me = com.swordfish.lemuroid.app.tv.romm.RetroAchievementsAccount.load(context)?.username ?: return
-        val cached = com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context)
+        val cached = com.swordfish.lemuroid.lib.romm.Contracts.cached()
         contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, cached)
-        gayGuy = com.swordfish.lemuroid.app.tv.romm.Contracts.isGayGuy(cached, me)
+        gayGuy = com.swordfish.lemuroid.lib.romm.Contracts.isGayGuy(cached, me)
         viewLifecycleOwner.lifecycleScope.launch {
-            val contracts = withContext(Dispatchers.IO) { runCatching { com.swordfish.lemuroid.app.tv.romm.Contracts.fetch(context) }.getOrNull() } ?: return@launch
+            val contracts = withContext(Dispatchers.IO) { runCatching { com.swordfish.lemuroid.lib.romm.Contracts.fetch() }.getOrNull() } ?: return@launch
             contractInvites = com.swordfish.lemuroid.app.tv.romm.ContractNotices.invitesFor(me, contracts)
-            gayGuy = com.swordfish.lemuroid.app.tv.romm.Contracts.isGayGuy(com.swordfish.lemuroid.app.tv.romm.Contracts.cached(context), me)
+            gayGuy = com.swordfish.lemuroid.lib.romm.Contracts.isGayGuy(com.swordfish.lemuroid.lib.romm.Contracts.cached(), me)
             if (contractDialogOpen || !isResumed) return@launch
             val news =
                 withContext(Dispatchers.IO) {
                     com.swordfish.lemuroid.app.tv.romm.ContractNotices.fresh(
-                        context,
                         "popup",
                         me,
                         contracts,
@@ -498,14 +498,14 @@ class BigPictureFragment : Fragment() {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (contractInvites == 1) "1 contract request" else "$contractInvites contract requests",
-                            color = com.swordfish.lemuroid.app.tv.romm.Contracts.GoldInk,
+                            color = com.swordfish.lemuroid.app.tv.romm.ContractColors.GoldInk,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             modifier =
                                 Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(com.swordfish.lemuroid.app.tv.romm.Contracts.Gold)
+                                    .background(com.swordfish.lemuroid.app.tv.romm.ContractColors.Gold)
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }

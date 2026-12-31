@@ -19,11 +19,12 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.lib.romm.ContractNews
+import com.swordfish.lemuroid.lib.romm.Contracts
 import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,112 +33,13 @@ import java.util.concurrent.TimeUnit
  * RetroAchievements name, and (on phones and handhelds) a notification from a check that runs about every hour.
  */
 object ContractNotices {
-    class Notice(val key: String, val contractId: Int, val title: String, val text: String)
-
-    private fun seenFile(
-        context: Context,
-        kind: String,
-    ) = File(context.applicationContext.filesDir, "contracts-seen-$kind.txt")
-
-    private fun seen(
-        context: Context,
-        kind: String,
-    ): Set<String> = runCatching { seenFile(context, kind).readLines().filter { it.isNotBlank() }.toSet() }.getOrDefault(emptySet())
-
-    private fun markSeen(
-        context: Context,
-        kind: String,
-        keys: Collection<String>,
-    ) {
-        if (keys.isEmpty()) return
-        runCatching { seenFile(context, kind).writeText((seen(context, kind) + keys).toList().takeLast(500).joinToString("\n")) }
-    }
-
-    /** Everything worth telling you about these contracts right now (seen or not). */
-    private fun all(
-        me: String,
-        contracts: List<Contracts.Contract>,
-        key: String?,
-    ): List<Notice> {
-        val out = mutableListOf<Notice>()
-        for (c in contracts) {
-            if (!c.involves(me)) continue
-            val who = c.creator
-            if (c.cancelled) {
-                if (!c.cancelledBy.equals(me, ignoreCase = true)) {
-                    out += Notice("cancelled:${c.collectionId}", c.collectionId, "${c.cancelledBy} cancelled your contract", if (c.started) "${c.game}. They're officially a gay guy for the next month." else "${c.game}. It hadn't started yet.")
-                }
-                continue
-            }
-            if (c.awaitingAnswerFrom(me)) {
-                out +=
-                    Notice(
-                        "invite:${c.collectionId}",
-                        c.collectionId,
-                        "$who challenged you to a contract",
-                        "${c.game} for ${Contracts.durationName(c.duration)}. Payout: ${c.reward}. Open it to accept or decline.",
-                    )
-            }
-            if (c.isCreator(me)) {
-                c.invited.forEach { u ->
-                    val answer = c.answerOf(u) ?: return@forEach
-                    out +=
-                        Notice(
-                            "answer:${c.collectionId}:${u.lowercase()}:${answer.accept}",
-                            c.collectionId,
-                            if (answer.accept) "$u accepted your contract" else "$u declined your contract",
-                            c.game,
-                        )
-                }
-            }
-            if (c.started && c.participants.any { it.equals(me, ignoreCase = true) }) {
-                out +=
-                    Notice(
-                        "started:${c.collectionId}",
-                        c.collectionId,
-                        "Contract on: ${c.game}",
-                        "${Contracts.versus(c, me)}. The clock is running: ${Contracts.durationName(c.duration)}. Payout: ${c.reward}.",
-                    )
-            }
-            if (c.finished && c.participants.any { it.equals(me, ignoreCase = true) }) {
-                val leader =
-                    key?.let { k -> runCatching { Contracts.standings(k, c) }.getOrNull()?.firstOrNull()?.takeIf { it.score > 0 } }
-                out +=
-                    Notice(
-                        "ended:${c.collectionId}",
-                        c.collectionId,
-                        "Contract over: ${c.game}",
-                        when {
-                            c.wonEarly && c.wonBy.equals(me, ignoreCase = true) -> "You finished the game first and won! ${c.reward}."
-                            c.wonEarly -> "${c.wonBy} finished the game first and won. ${c.reward}."
-                            leader == null -> "Time's up. Open it to see who won. Payout: ${c.reward}."
-                            leader.user.equals(me, ignoreCase = true) -> "You won! ${c.reward}."
-                            else -> "${leader.user} won. ${c.reward}."
-                        },
-                    )
-            }
-        }
-        return out
-    }
-
-    /**
-     * New notices for one place they're shown ("popup" or "system"), marked as seen there.
-     * The first time ever, old news is skipped (only invitations waiting for you are kept).
-     */
+    /** New notices for one place they're shown ("popup" or "system"), marked as seen there. */
     fun fresh(
-        context: Context,
         kind: String,
         me: String,
         contracts: List<Contracts.Contract>,
         key: String?,
-    ): List<Notice> {
-        val firstTime = !seenFile(context, kind).exists()
-        val done = seen(context, kind)
-        val notices = all(me, contracts, key).filter { it.key !in done }
-        val shown = if (firstTime) notices.filter { it.key.startsWith("invite:") } else notices
-        markSeen(context, kind, notices.map { it.key } + "start")
-        return shown
-    }
+    ): List<ContractNews.Notice> = ContractNews.fresh(kind, me, contracts, key, early = "They're officially a gay guy for the next month.")
 
     /** Invitations waiting for your answer. */
     fun invitesFor(
@@ -166,7 +68,7 @@ object ContractNotices {
 
     fun post(
         context: Context,
-        notice: Notice,
+        notice: ContractNews.Notice,
     ) {
         if (!canNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -209,16 +111,16 @@ class ContractCheckWork(context: Context, params: WorkerParameters) : CoroutineW
         withContext(Dispatchers.IO) {
             val me = RetroAchievementsAccount.load(applicationContext)?.username ?: return@withContext Result.success()
             if (!RommSession(applicationContext).isSignedIn) return@withContext Result.success()
-            var contracts = runCatching { Contracts.fetch(applicationContext) }.getOrElse { return@withContext Result.success() }
+            var contracts = runCatching { Contracts.fetch() }.getOrElse { return@withContext Result.success() }
             // Someone finished a running contract's game: end it now, so everyone hears right away
             RaWeb.apiKey(applicationContext)?.let { key ->
                 val ended =
                     contracts.filter { it.active && it.involves(me) }.count { c ->
-                        Contracts.checkFinish(applicationContext, c, runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()))
+                        Contracts.checkFinish(c, runCatching { Contracts.standings(key, c) }.getOrDefault(emptyList()))
                     }
-                if (ended > 0) contracts = runCatching { Contracts.fetch(applicationContext) }.getOrDefault(contracts)
+                if (ended > 0) contracts = runCatching { Contracts.fetch() }.getOrDefault(contracts)
             }
-            ContractNotices.fresh(applicationContext, "system", me, contracts, RaWeb.apiKey(applicationContext))
+            ContractNotices.fresh("system", me, contracts, RaWeb.apiKey(applicationContext))
                 .forEach { ContractNotices.post(applicationContext, it) }
             Result.success()
         }
