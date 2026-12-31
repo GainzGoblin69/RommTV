@@ -290,7 +290,7 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                 }
                 // Edge sometimes puts itself back once
                 repeat(8) {
-                    user.SetWindowPos(found, HWND(com.sun.jna.Pointer.createConstant(-1)), area.x, area.y, area.width, area.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
+                    user.SetWindowPos(found, HWND(com.sun.jna.Pointer.createConstant(-1L)), area.x, area.y, area.width, area.height, WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED or WinUser.SWP_SHOWWINDOW)
                     Thread.sleep(60)
                     if (rect(found) == area && user.IsWindowVisible(found)) return
                 }
