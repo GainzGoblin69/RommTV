@@ -33,6 +33,10 @@ object Gamepad {
     @Volatile
     var playing = false
 
+    /** The panel is open over a game that stands still: this app may use the controllers for now. */
+    @Volatile
+    var borrowed = false
+
     /** Which of the four places for controllers are taken. */
     @Volatile
     var slots: List<Int> = emptyList()
@@ -149,7 +153,7 @@ object Gamepad {
                 if (!playing) switchPad = kind == 2
                 // Also left to other programs' games while this window is in the background
                 if (inFront()) lastInFront = now
-                val away = playing || now - lastInFront > 5000
+                val away = !borrowed && (playing || now - lastInFront > 5000)
                 if (away != letGo) {
                     letGo = away
                     pad?.first?.RommPadPause(if (away) 1 else 0)

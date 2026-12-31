@@ -46,6 +46,7 @@ import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommRom
 import kotlinx.coroutines.delay
 import rommtv.Front
+import rommtv.GamePause
 import rommtv.Gamepad
 import rommtv.Guide
 import rommtv.JohnnyMusic
@@ -76,7 +77,14 @@ fun PanelWindow(state: AppState, panel: Panel) {
         resizable = false,
         alwaysOnTop = true,
     ) {
-        LaunchedEffect(Unit) { thread(isDaemon = true) { Front.raise(window) } }
+        LaunchedEffect(Unit) {
+            thread(isDaemon = true) {
+                Front.panel = window
+                Front.raise(window)
+                // Only then: a game that stands still can't hand over to another window
+                if (panel.playing) javax.swing.SwingUtilities.invokeLater { if (state.panel === panel) GamePause.hold() }
+            }
+        }
         PanelContent(state, panel)
     }
 }
@@ -143,7 +151,7 @@ fun PanelContent(state: AppState, panel: Panel) {
         Arrangement.spacedBy(10.dp),
     ) {
         Text(panel.rom.title, color = Look.Words, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (panel.playing && consoleOf(panel.rom)?.isSwitch != true) Text("Paused while this is open", color = Look.Quiet, fontSize = 14.sp)
+        if (panel.playing) Text("Paused while this is open", color = Look.Quiet, fontSize = 14.sp)
         val choosing = guide.choices.isNotEmpty()
         Wide(if (panel.playing) "Back to the game" else "Close", if (guide.isShown || choosing) Modifier else Modifier.focusRequester(first), Look.Green) { state.closePanel() }
 

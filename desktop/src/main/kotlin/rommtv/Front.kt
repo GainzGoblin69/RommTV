@@ -64,6 +64,16 @@ object Front {
         return all.firstOrNull { it.real.contains((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2) } ?: all.first()
     }
 
+    /** The panel over a game, while it's open. */
+    @Volatile
+    var panel: Window? = null
+
+    /** The guide's window has edges, which the panel is to cover. */
+    fun panelOnTop() {
+        val w = panel ?: return
+        runCatching { User32.INSTANCE.SetWindowPos(handle(w), HWND(com.sun.jna.Pointer.createConstant(-1L)), 0, 0, 0, 0, WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOACTIVATE) }
+    }
+
     /** Blocking: brings another of this app's windows in front, for the controller and keyboard. */
     fun raise(w: Window) {
         if (!Dirs.isWindows) return

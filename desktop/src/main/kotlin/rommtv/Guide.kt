@@ -300,13 +300,13 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                     user.SetWindowLong(found, WinUser.GWL_EXSTYLE, user.GetWindowLong(found, WinUser.GWL_EXSTYLE) and 0x40000.inv() or 0x80)
                 }
                 move(found, area)
-                // Edge draws a title bar and edges of its own: those go outside the part that's shown
+                // Edge draws a title bar and edges of its own: those go off the screen and behind the panel
                 val sizes = JSONArray(text("JSON.stringify([outerWidth-innerWidth, outerHeight-innerHeight, devicePixelRatio])"))
                 val scale = sizes.getDouble(2)
                 val side = (sizes.getDouble(0) / 2 * scale).toInt().coerceIn(0, 40)
                 val top = (sizes.getDouble(1) * scale).toInt().coerceIn(0, 200) - side
                 move(found, Rectangle(area.x - side, area.y - top, area.width + 2 * side, area.height + top + side))
-                user.SetWindowRgn(found, com.sun.jna.platform.win32.GDI32.INSTANCE.CreateRectRgn(side, top, side + area.width, top + area.height), true)
+                Front.panelOnTop()
                 shown = area
                 return
             }

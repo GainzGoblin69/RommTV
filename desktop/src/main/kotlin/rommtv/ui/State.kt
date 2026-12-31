@@ -115,6 +115,8 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         panel = null
         guideWasOpen = was.playing && was.guide.isShown
         if (was.playing) was.guide.hide() else endGuide()
+        Front.panel = null
+        rommtv.GamePause.go()
         Front.giveBack(behind)
     }
 

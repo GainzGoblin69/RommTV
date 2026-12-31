@@ -114,12 +114,14 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             val beside = { process: Process ->
                 LastSpot.watch(process, rom.id)
                 GameSound.watch(process)
+                if (console.addon) GamePause.process = process
             }
             own?.run(rom, game, beside) ?: retroArch.run(console, game, sync.saveDir(rom.id), beside)
         }.exceptionOrNull()
         val end = System.currentTimeMillis()
         Gamepad.playing = false
         JohnnyMusic.stop()
+        GamePause.process = null
         if (console.addon) JoyCons.menus()
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 

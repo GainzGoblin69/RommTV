@@ -225,7 +225,7 @@ class DolphinGames : OwnProgram {
         whilePlaying(process)
         thread(isDaemon = true, name = "dolphin-exit") {
             while (process.isAlive) {
-                if (Gamepad.wantsOut) {
+                if (Gamepad.wantsOut && !GamePause.isHeld) {
                     close(process)
                     return@thread
                 }
@@ -312,7 +312,6 @@ class DolphinGames : OwnProgram {
                 listOf("Dolphin", "AutoUpdate", "UpdateTrack", ""),
                 listOf("Dolphin", "Interface", "ConfirmStop", "False"),
                 listOf("Dolphin", "Interface", "SkipNKitWarning", "True"),
-                listOf("Dolphin", "Interface", "PauseOnFocusLost", "True"), // while the panel is open
                 listOf("Dolphin", "Display", "Fullscreen", "True"),
                 listOf("Dolphin", "Core", "SlotA", "8"), // a memory card that's a folder with one file for each save
                 listOf("Dolphin", "Core", "AutoDiscChange", "True"),
