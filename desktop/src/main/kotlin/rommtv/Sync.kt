@@ -19,7 +19,13 @@ class Sync(private val session: RommSession, private val client: RommClient) {
     class Conflict(val sessionId: Int, val local: RommLocalSave, val op: RommSyncOp)
 
     /** [conflict] set: both this PC and RomM have changes, and the player has to choose. */
-    class Before(val conflict: Conflict?, val message: String?)
+    class Before(
+        val conflict: Conflict?,
+        val message: String?,
+        /** When the save that was just downloaded was made, in RomM's time. */
+        val downloadedAt: Long? = null,
+        val downloaded: Boolean = false,
+    )
 
     fun saveDir(romId: Int) = File(Dirs.saves, romId.toString())
 
@@ -60,7 +66,7 @@ class Sync(private val session: RommSession, private val client: RommClient) {
             "upload" -> client.uploadSyncedSave(local!!, saveFile(rom.id, console, game), device, overwrite = false)
         }
         close(plan.sessionId, if (op == null) 0 else 1)
-        return Before(null, message)
+        return Before(null, message, op?.serverUpdatedAt?.let { Activity.time(it) }, op?.action == "download")
     }
 
     fun resolve(rom: RommRom, console: Console, game: File, conflict: Conflict, useRomm: Boolean) {

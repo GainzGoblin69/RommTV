@@ -7,6 +7,7 @@ import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSave
 import com.swordfish.lemuroid.lib.romm.RommSession
+import com.swordfish.lemuroid.lib.romm.RommState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -191,7 +192,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     var backInFront by mutableStateOf(0)
         private set
 
-    fun play(rom: RommRom, pick: RommSave? = null) {
+    fun play(rom: RommRom, pick: RommSave? = null, state: RommState? = null) {
         val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: return
         if (busyWith != null) return
         busyWith = rom.id
@@ -215,6 +216,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
                                 runBlocking { answer.await() }.also { conflict = null }
                             },
                             pick = pick,
+                            state = state,
                         )
                     }.getOrElse {
                         Timber.e(it, "Couldn't play ${rom.title}")

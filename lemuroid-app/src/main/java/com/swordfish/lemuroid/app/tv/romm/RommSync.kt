@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import com.swordfish.lemuroid.BuildConfig
 import com.swordfish.lemuroid.lib.library.CoreID
+import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommGameFiles
@@ -14,6 +15,7 @@ import com.swordfish.lemuroid.lib.romm.RommRomDetail
 import com.swordfish.lemuroid.lib.romm.RommSave
 import com.swordfish.lemuroid.lib.romm.RommSession
 import com.swordfish.lemuroid.lib.romm.RommState
+import com.swordfish.lemuroid.lib.romm.RommStates
 import com.swordfish.lemuroid.lib.romm.RommSyncOp
 import com.swordfish.lemuroid.lib.saves.SaveState
 import com.swordfish.lemuroid.lib.saves.StatesManager
@@ -316,9 +318,11 @@ class RommSync(context: Context, private val statesManager: StatesManager) {
         val temp = File(appContext.cacheDir, "romm-state-${state.id}")
         try {
             client.downloadState(state.id, temp)
-            val bytes = temp.readBytes()
+            val bytes = RommStates.raw(temp.readBytes())
             if (bytes.isEmpty()) error("The state came back empty")
-            statesManager.setAutoSave(game, coreID, SaveState(bytes, SaveState.Metadata()))
+            // States of another version than the core's are refused
+            val version = GameSystem.findById(game.systemId).systemCoreConfigs.firstOrNull { it.coreID == coreID }?.statesVersion ?: 0
+            statesManager.setAutoSave(game, coreID, SaveState(bytes, SaveState.Metadata(0, version)))
         } finally {
             temp.delete()
         }

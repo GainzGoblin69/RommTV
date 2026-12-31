@@ -47,6 +47,7 @@ class RoundTripTest {
     fun savesFollowYou() {
         assumeTrue(Dirs.isWindows)
         Dirs.base = Files.createTempDirectory("romm tv é").toFile() // spaces and accents, like a real user folder
+        rommtv.Settings.continuePlaying = false
         val server = FakeRomm(counterGame())
         val session = RommSession()
         val client = RommClient(session)
@@ -122,11 +123,87 @@ class RoundTripTest {
         assertEquals("Desk" to 600_000L, activity.history(7).let { it.sessions.single().device to it.totalMillis })
     }
 
+    /** The game adds one each time it starts, so going on where it stopped shows: the number stays. */
+    @Test
+    fun placesFollowYou() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm place é").toFile()
+        rommtv.Settings.continuePlaying = true
+        val server = FakeRomm(counterGame())
+        val client = RommClient(RommSession().apply { signIn(server.url, "secret", "pc-1") })
+        val retroArch =
+            RetroArch().apply {
+                testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
+                testArgs = listOf("--max-frames=600")
+                testSeconds = 60
+            }
+        val player = Player(client, GameFiles(client), retroArch, Sync(RommSession(), client))
+        val rom = Library(client).refresh { _, _ -> }.single()
+        val console = Consoles.find("gb", "gb")!!
+
+        fun play(state: com.swordfish.lemuroid.lib.romm.RommState? = null, pick: com.swordfish.lemuroid.lib.romm.RommSave? = null) =
+            player.play(rom, console, { _, _, _ -> }, { error("No choice expected") }, pick, state).also {
+                println("-> $it")
+                File(Dirs.retroArch, "last-run.txt").readLines().filter { "[State]" in it }.forEach { l -> println("  STATE $l") }
+            }
+
+        fun number() = File(Dirs.saves, "7").listFiles()!!.single { it.extension == "srm" }.readBytes()[0].toInt()
+
+        play()
+        assertEquals(1, number())
+        assertEquals("Counter - PC autosave.state", server.states.single().name)
+        val one = server.states.single().bytes
+        assertFalse(String(one, 0, 7, Charsets.ISO_8859_1).let { it == "RASTATE" || it.startsWith("#RZIP") }, "Just the game, as other devices expect")
+        play()
+        assertEquals(1, number(), "Went on where it stopped")
+        assertEquals(1, server.states.size)
+
+        // Without it, the game starts over with its save
+        rommtv.Settings.continuePlaying = false
+        play()
+        assertEquals(2, number())
+        rommtv.Settings.continuePlaying = true
+        play()
+        assertEquals(3, number(), "The place is older than the save, so it isn't used")
+        play()
+        assertEquals(3, number())
+
+        // Another device stopped later
+        Thread.sleep(1100)
+        server.addState("Counter - phone autosave.state", one, java.time.Instant.now().plusSeconds(60))
+        assertTrue("another device" in play())
+        assertEquals(1, number())
+        server.states.last().at = java.time.Instant.now().minusSeconds(3600)
+
+        // A newer save from the website wins over the place here
+        server.addSave(server.saves.last().bytes.copyOf().also { it[0] = 0x20 })
+        File(Dirs.base, "states/7").listFiles()!!.filter { it.isFile }.forEach { it.setLastModified(it.lastModified() - 60_000) }
+        play()
+        assertEquals(0x21, number())
+
+        val states = client.romDetail(7).states
+        assertEquals(2, states.size)
+        play(state = states.single { "phone" in it.fileName })
+        assertEquals(1, number(), "Started from the picked state")
+        play(pick = com.swordfish.lemuroid.lib.romm.RommSave(server.saves.last { it.bytes[0].toInt() == 0x21 }.id, "x.srm", 1, "gambatte", "autosave", ""))
+        assertEquals(0x22, number(), "A picked save starts from the save")
+
+        // A state from RetroArch's menu, where it used to be put
+        val auto = File(Dirs.base, "states/7").listFiles()!!.single { it.name.endsWith(".state.auto") }
+        auto.copyTo(File(auto.parentFile, "Gambatte/" + auto.name.removeSuffix(".auto") + "1"))
+        player.retryPending(listOf(rom))
+        assertEquals("Counter - PC slot 1.state", server.states.last().name)
+        val sent = server.states.size
+        player.retryPending(listOf(rom))
+        assertEquals(sent, server.states.size)
+    }
+
     /** The real RetroArch, signed in to a stand-in for RetroAchievements, unlocks an achievement in a real game. */
     @Test
     fun achievementsUnlock() {
         assumeTrue(Dirs.isWindows)
         Dirs.base = Files.createTempDirectory("romm ra é").toFile()
+        rommtv.Settings.continuePlaying = false
         val ra = FakeRa()
         val before = RaWeb.site
         RaWeb.site = ra.url
@@ -252,6 +329,7 @@ class RoundTripTest {
     fun handheldSavesFollowYou() {
         assumeTrue(Dirs.isWindows)
         Dirs.base = Files.createTempDirectory("romm hand é").toFile()
+        rommtv.Settings.continuePlaying = false
 
         fun start(slug: String, name: String, bytes: ByteArray, video: String): Triple<FakeRomm, Player, () -> String> {
             File(Dirs.saves, "7").deleteRecursively()
@@ -314,6 +392,12 @@ class RoundTripTest {
             play()
             assertEquals(listOf(name to 0x2A), latest(server).map { it.key to it.value[0].toInt() }, "Carried on from the phone's save")
             assertEquals("ppsspp", server.saves.last().emulator)
+            rommtv.Settings.continuePlaying = true
+            play()
+            assertEquals("Counter - PC last spot.state", server.states.single().name)
+            play()
+            File(Dirs.retroArch, "last-run.txt").readLines().filter { "state" in it.lowercase() }.take(20).forEach { println("  STATE $it") }
+            rommtv.Settings.continuePlaying = false
             assertTrue(listOf("ppsspp_fast_memory = \"disabled\"", "ppsspp_internal_resolution = \"960x544\"").all { it in options("PPSSPP") }, options("PPSSPP").joinToString().take(500))
         }
         softwareGraphics(File(Dirs.retroArch, "app"))

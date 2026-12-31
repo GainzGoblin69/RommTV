@@ -56,6 +56,8 @@ import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommRomDetail
 import com.swordfish.lemuroid.lib.romm.RommSave
+import com.swordfish.lemuroid.lib.romm.RommState
+import com.swordfish.lemuroid.lib.romm.RommStates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -64,6 +66,7 @@ import rommtv.DolphinGames
 import rommtv.RaAccount
 import rommtv.Screens
 import rommtv.Sharpness
+import rommtv.States
 import rommtv.SwitchGames
 import java.text.DateFormat
 import java.util.Calendar
@@ -135,6 +138,7 @@ fun GamePage(
         }
     }
     val installed = rom.id in state.installed
+    val places = if (console != null && States.supports(console)) info?.states.orEmpty() else emptyList()
     val extras = remember(info) { if (console?.isSwitch == true) RommExtras.wanted(info?.files ?: rom.files) else emptyList() }
     val dlc = extras.filter { it.first == RommExtras.DLC }.map { it.second }
     val hasUpdate = extras.any { it.first == RommExtras.UPDATE }
@@ -191,7 +195,7 @@ fun GamePage(
                     Spacer(Modifier.height(4.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
-                        Pill("Pick a save" + (info?.saves?.size?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
+                        Pill("Pick a save" + ((info?.saves.orEmpty().size + places.size).takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
                         if (console?.addon == true || console?.sharpness != null) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }
                         if (console?.isWii == true) Pill("Controls: ${DolphinGames.wiiControlsName(controls)}") { if (state.busyWith == null) holding = true }
                         if (console?.screens != null) Pill("Screens: ${Screens.name(screens)}") { if (state.busyWith == null) arranging = true }
@@ -240,7 +244,7 @@ fun GamePage(
                         if (total > 0 && account == null) "Sign in under Settings to earn them" else "RetroAchievements",
                         card,
                     )
-                    Card("SAVES IN ROMM", if (info.saves.isEmpty()) "None yet" else "${info.saves.size} save" + (if (info.saves.size == 1) "" else "s"), info.saves.firstOrNull()?.let { "Newest ${when_(it.updatedAt)}" } ?: "They upload after you play", card)
+                    Card("SAVES IN ROMM", listOf("save" to info.saves.size, "save state" to places.size).filter { it.second > 0 }.joinToString(", ") { (what, n) -> "$n $what" + (if (n == 1) "" else "s") }.ifEmpty { "None yet" }, (info.saves.map { it.updatedAt } + places.map { it.updatedAt }).maxOrNull()?.let { "Newest ${when_(it)}" } ?: "They upload after you play", card)
                     Card("ON THIS PC", if (installed) "Downloaded" else "Downloads when you play", size(info.sizeBytes), card)
                 }
             }
@@ -301,9 +305,9 @@ fun GamePage(
             Spacer(Modifier.height(24.dp))
         }
         if (picking) {
-            SavePicker(info?.saves.orEmpty(), { picking = false }) { save ->
+            SavePicker(info?.saves.orEmpty(), places, { picking = false }) { save, place ->
                 picking = false
-                state.play(rom, save)
+                state.play(rom, save, place)
             }
         }
         if (graphics) {
@@ -405,7 +409,7 @@ private fun Shade(onClose: () -> Unit, content: @Composable () -> Unit) =
     Box(Modifier.fillMaxSize().background(Color(0xD9000000)).clickable(remember { MutableInteractionSource() }, null, onClick = onClose), Alignment.Center) { content() }
 
 @Composable
-private fun SavePicker(saves: List<RommSave>, onClose: () -> Unit, onPick: (RommSave?) -> Unit) {
+private fun SavePicker(saves: List<RommSave>, places: List<RommState>, onClose: () -> Unit, onPick: (RommSave?, RommState?) -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Shade(onClose) {
@@ -415,19 +419,28 @@ private fun SavePicker(saves: List<RommSave>, onClose: () -> Unit, onPick: (Romm
         ) {
             Text("Pick a save", color = Look.Words, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                SaveRow("Continue", "Syncs with RomM, then picks up from your newest save", Modifier.focusRequester(first)) { onPick(null) }
+                SaveRow("Continue", "Syncs with RomM, then picks up where you left off", Modifier.focusRequester(first)) { onPick(null, null) }
+                if (saves.isNotEmpty() && places.isNotEmpty()) PickerLabel("IN-GAME SAVES")
                 for (save in saves) {
-                    SaveRow(save.fileName, listOfNotNull(when_(save.updatedAt), save.emulator, save.slot?.let { "Slot: $it" }, size(save.size)).joinToString("   ·   ")) { onPick(save) }
+                    SaveRow(save.fileName, listOfNotNull(when_(save.updatedAt), save.emulator, save.slot?.let { "Slot: $it" }, size(save.size)).joinToString("   ·   ")) { onPick(save, null) }
+                }
+                if (places.isNotEmpty()) PickerLabel("SAVE STATES")
+                for (place in places) {
+                    val from = RommStates.NAME.find(place.fileName)?.let { "From your ${it.groupValues[1]}" } ?: place.emulator?.let { "From the web player ($it)" }
+                    SaveRow(place.fileName, listOfNotNull(when_(place.updatedAt), from, size(place.size)).joinToString("   ·   ")) { onPick(null, place) }
                 }
             }
             Text(
-                if (saves.isEmpty()) "Nothing in RomM for this game yet. Your saves upload after you play." else "The save on this PC goes to RomM before another replaces it, so nothing is lost.",
+                if (saves.isEmpty() && places.isEmpty()) "Nothing in RomM for this game yet. Your saves upload after you play." else "The save on this PC goes to RomM before another replaces it, so nothing is lost.",
                 color = Look.Quiet,
                 fontSize = 14.sp,
             )
         }
     }
 }
+
+@Composable
+private fun PickerLabel(text: String) = Text(text, Modifier.padding(top = 8.dp), color = Look.Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
 
 /** One of [choices] (how it's kept, its name, what it's for). */
 @Composable

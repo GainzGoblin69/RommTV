@@ -248,9 +248,6 @@ class GameDetailActivity : ComponentActivity() {
                 RommSync.Waiting.BOTH_CHANGED -> status = "This $word's save and RomM's are different. Press Play to choose which one to keep."
                 RommSync.Waiting.NO_SAVE -> {
                     localSaveNote = "No in-game save on this $word"
-                    if (info.saves.isEmpty() && info.states.isNotEmpty()) {
-                        status = "There's only a save state for this game. The Windows app can't use those: load it here, save inside the game, and quit."
-                    }
                 }
                 else -> Unit
             }
@@ -1353,8 +1350,8 @@ class GameDetailActivity : ComponentActivity() {
                                 when {
                                     state.id in fromTv -> "From this ${com.swordfish.lemuroid.lib.romm.Device.word}"
                                     // RomM TV names its states "<game> - TV autosave.state", "- phone slot 2.state"…
-                                    Regex(" - (TV|phone|tablet) (autosave|slot \\d+)\\.state$").containsMatchIn(state.fileName) ->
-                                        "From your other " + Regex(" - (TV|phone|tablet) ").find(state.fileName)!!.groupValues[1]
+                                    com.swordfish.lemuroid.lib.romm.RommStates.NAME.containsMatchIn(state.fileName) ->
+                                        "From your other " + com.swordfish.lemuroid.lib.romm.RommStates.NAME.find(state.fileName)!!.groupValues[1]
                                     else -> state.emulator?.let { "From the web player ($it)" }
                                 },
                                 date(state.updatedAt),

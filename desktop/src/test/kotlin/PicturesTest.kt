@@ -272,7 +272,8 @@ class PicturesTest {
                     RommSave(3, "Turbo Fox.srm", 32_768, "mgba", "autosave", "2026-12-28T04:00:00Z"),
                     RommSave(2, "Turbo Fox before the last boss.srm", 32_768, "mgba", null, "2026-12-20T04:00:00Z"),
                 ),
-                emptyList(), "gba", "gba", null, 6_000_000,
+                listOf(com.swordfish.lemuroid.lib.romm.RommState(8, "Turbo Fox - phone autosave.state", 400_000, "mgba", "2026-12-29T04:00:00Z")),
+                "gba", "gba", null, 6_000_000,
             )
         val history =
             Activity.History(19_800_000, listOf(Activity.Session(now - 9_000_000, 3_900_000, "RomM TV on DESKTOP"), Activity.Session(now - 95_000_000, 7_200_000, "Phone"), Activity.Session(now - 190_000_000, 8_700_000, "Living room TV")))

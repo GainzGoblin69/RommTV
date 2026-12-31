@@ -5,6 +5,7 @@ import com.swordfish.lemuroid.lib.romm.RommException
 import com.swordfish.lemuroid.lib.romm.RommPlaySession
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSave
+import com.swordfish.lemuroid.lib.romm.RommState
 import timber.log.Timber
 import java.io.File
 
@@ -12,6 +13,8 @@ import java.io.File
 class Player(private val client: RommClient, val files: GameFiles, val retroArch: RetroArch, val sync: Sync) {
     val switch = SwitchGames(client)
     val dolphin = DolphinGames()
+
+    private val states = States(client)
 
     private val folders = FolderGames(retroArch)
 
@@ -39,7 +42,10 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         chooseSave: (Sync.Conflict) -> Boolean?,
         /** Set when you picked a particular save: it replaces this PC's, whatever the usual rules say. */
         pick: RommSave? = null,
+        /** Set when you picked a save state: the game starts there. */
+        state: RommState? = null,
     ): String {
+        if (state != null && States.hardcore()) throw RommException("Hardcore achievements don't allow save states. Turn hardcore off under Settings, RetroAchievements, or pick an in-game save")
         ran = false
         unlocked = emptyMap()
         retroArch.achievements = null
@@ -58,16 +64,25 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         // Not caught: without knowing what's on this PC, a newer save could be replaced
         own?.pack(rom, game, save)
         var note: String? = null
-        if (pick != null) {
+        // Whether going on where you stopped fits the in-game save, and what that has to be newer than
+        var goOn = Settings.continuePlaying && States.supports(console) && !States.hardcore() && pick == null
+        var otherDevices = goOn
+        var notBefore: Long? = null
+        if (state != null) {
+            states.use(rom, console, game, state)
+            note = "Started from the save state you picked."
+        } else if (pick != null) {
             // Not caught: you asked for this save, so don't quietly start with another
             sync.use(rom, console, game, pick)
             note = "Playing with the save you picked."
         } else runCatching { sync.before(rom, console, game) }
             .onSuccess { before ->
                 note = before.message
+                notBefore = before.downloadedAt.takeIf { before.downloaded }
                 before.conflict?.let { conflict ->
                     val useRomm = chooseSave(conflict) ?: return ""
                     sync.resolve(rom, console, game, conflict, useRomm)
+                    if (useRomm) notBefore = conflict.op.serverUpdatedAt?.let { Activity.time(it) } else otherDevices = false
                 }
             }.onFailure {
                 Timber.w(it, "Sync before playing failed")
@@ -75,6 +90,15 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             }
 
         own?.unpack(rom, game, save)
+
+        if (state == null && goOn) {
+            val pulled =
+                if (!otherDevices) null
+                else runCatching { states.pullNewer(rom, console, game, notBefore) }.onFailure { Timber.w(it, "Couldn't get your place from another device") }.getOrNull()
+            if (pulled != null) note = "Continued from where you left off on another device."
+            goOn = pulled != null || states.isCurrent(rom, game, save)
+        }
+        retroArch.resume = goOn || state != null
 
         val joyCons = own?.controllers(rom)
 
@@ -101,8 +125,14 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
                 sync.after(rom, console, game, plays)
             }.fold(
                 onSuccess = { sent ->
-                    sync.setPending(rom.id, null)
-                    if (sent) "Your save was synced to RomM." else null
+                    val places = runCatching { states.send(rom, console, game) }.onFailure { Timber.w(it, "Couldn't send the save states") }.getOrNull()
+                    sync.setPending(rom.id, if (places == null) emptyList() else null)
+                    when {
+                        places == null -> "Couldn't send where you stopped to RomM. It will be tried again later."
+                        sent -> "Your save was synced to RomM."
+                        places > 0 -> "Where you stopped was synced to RomM."
+                        else -> null
+                    }
                 },
                 onFailure = {
                     Timber.w(it, "Sync after playing failed")
@@ -128,8 +158,17 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
             runCatching {
                 own(console)?.pack(rom, game, sync.saveFile(romId, console, game))
                 sync.after(rom, console, game, sync.pendingPlays(romId))
+                sync.setPending(romId, emptyList())
+                states.send(rom, console, game)
                 sync.setPending(romId, null)
             }.onFailure { Timber.w(it, "Still can't sync game $romId") }
+        }
+        // States made in RetroArch's menu before this app sent them
+        for (romId in File(Dirs.base, "states").list().orEmpty().mapNotNull { it.toIntOrNull() }) {
+            val rom = library.firstOrNull { it.id == romId } ?: continue
+            val console = Consoles.find(rom.platformSlug, rom.platformFsSlug) ?: continue
+            val game = files.primary(romId) ?: continue
+            runCatching { states.send(rom, console, game, slotsOnly = true) }.onFailure { Timber.w(it, "Couldn't send the states of game $romId") }
         }
         return sync.pending().size
     }

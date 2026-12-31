@@ -25,10 +25,26 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
         }
         return JSONObject().put("id", 7).put("platform_id", 1).put("platform_slug", slug).put("platform_fs_slug", slug)
             .put("name", "Counter").put("fs_name", gameName).put("fs_size_bytes", game.size).put("files", files)
+            .put("user_states", JSONArray(states.map { JSONObject().put("id", it.id).put("file_name", it.name).put("file_size_bytes", it.bytes.size).put("emulator", "gambatte").put("updated_at", it.at.toString()) }))
             .put("rom_user", JSONObject().put("last_played", "2026-12-27T21:00:00Z"))
     }
 
     class Save(val id: Int, val bytes: ByteArray, val emulator: String, val slot: String)
+
+    class State(val id: Int, var name: String, var bytes: ByteArray, var at: java.time.Instant)
+
+    val states = java.util.concurrent.CopyOnWriteArrayList<State>()
+
+    fun addState(name: String, bytes: ByteArray, at: java.time.Instant = java.time.Instant.now()) {
+        states += State(100 + states.size, name, bytes, at)
+    }
+
+    /** The one file in a multipart body, and its name. */
+    private fun upload(body: ByteArray): Pair<String, ByteArray> {
+        val text = String(body, Charsets.ISO_8859_1)
+        val content = text.substringAfter("\r\n\r\n").substringBeforeLast("\r\n" + text.substringBefore("\r\n"))
+        return text.substringAfter("filename=\"").substringBefore('"') to content.toByteArray(Charsets.ISO_8859_1)
+    }
 
     val saves = mutableListOf<Save>()
     val plays = mutableListOf<JSONObject>()
@@ -135,6 +151,23 @@ class FakeRomm(private val game: ByteArray, private val slug: String = "gb", pri
             path.startsWith("/api/sync/sessions/") -> {
                 JSONObject(String(body)).optJSONArray("play_sessions")?.let { a -> repeat(a.length()) { plays += a.getJSONObject(it) } }
                 x.json(JSONObject())
+            }
+            path == "/api/states" -> {
+                val (name, bytes) = upload(body)
+                addState(name, bytes)
+                x.json(JSONObject().put("id", states.last().id))
+            }
+            path.startsWith("/api/states/") -> {
+                val state = states.first { it.id == path.split('/')[3].toInt() }
+                if (x.requestMethod == "PUT") {
+                    val (name, bytes) = upload(body)
+                    state.name = name
+                    state.bytes = bytes
+                    state.at = java.time.Instant.now()
+                    x.json(JSONObject().put("id", state.id))
+                } else {
+                    x.answer(200, state.bytes)
+                }
             }
             path == "/api/saves" -> {
                 // The one file in the multipart body

@@ -12,6 +12,7 @@ object Settings {
     private val json by lazy { runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) }
 
     private var sounds by mutableStateOf(json.optBoolean("sounds", true))
+    private var goOn by mutableStateOf(json.optBoolean("continue", true))
     private var full by mutableStateOf(json.optBoolean("fullscreen", false))
 
     var menuSounds: Boolean
@@ -19,6 +20,14 @@ object Settings {
         set(value) {
             sounds = value
             save("sounds", value)
+        }
+
+    /** Whether games go on exactly where you stopped, or start at their title screen. */
+    var continuePlaying: Boolean
+        get() = goOn
+        set(value) {
+            goOn = value
+            save("continue", value)
         }
 
     var fullScreen: Boolean

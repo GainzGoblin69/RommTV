@@ -16,6 +16,9 @@ class RetroArch {
     /** What was earned in the last game. */
     var achievements: RaAccount.Session? = null
 
+    /** Whether the next game goes on from its automatic save state. */
+    var resume = false
+
     /** Only the automatic test sets these: extra settings and options, so it runs without a graphics card. */
     var testConfig = ""
     var testArgs = emptyList<String>()
@@ -119,6 +122,7 @@ class RetroArch {
         val config = File(root, "retroarch.cfg")
         if (!config.exists()) config.writeText(DEFAULTS)
         val states = File(Dirs.base, "states/${saveDir.name}").apply { mkdirs() }
+        States.flatten(states)
         // Set on every start, whatever the settings file says: saves have to be where we look for them
         val overrides = File(root, "rommtv.cfg")
         overrides.writeText(
@@ -135,7 +139,11 @@ class RetroArch {
             save_file_compression = "false"
             block_sram_overwrite = "false"
             autosave_interval = "10"
-            savestate_auto_load = "false"
+            savestate_auto_load = "$resume"
+            savestate_auto_save = "${States.supports(console) && Settings.continuePlaying && !States.hardcore()}"
+            sort_savestates_enable = "false"
+            sort_savestates_by_content_enable = "false"
+            savestates_in_content_dir = "false"
             """.trimIndent() + "\n" + RaAccount.retroArch() + testConfig,
         )
         val log = File(root, "last-run.txt").apply { delete() }
