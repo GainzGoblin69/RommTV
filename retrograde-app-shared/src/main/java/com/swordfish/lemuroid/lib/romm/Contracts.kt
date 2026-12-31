@@ -1,0 +1,584 @@
+package com.swordfish.lemuroid.lib.romm
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Contracts: a challenge between friends on the same RomM server. Pick people, a game, a time frame and a reward;
+ * whoever gets furthest in that game before time runs out wins the reward.
+ *
+ * A contract is kept on the RomM server as a public collection (holding the game), so everyone signed in sees it.
+ * Its details ride in the collection's description, after a readable summary. Progress comes from
+ * RetroAchievements: unlocks earned during the contract, counting the game's progression and win achievements
+ * when its set has them (how far you got), or points otherwise.
+ */
+object Contracts {
+    private const val MARKER = "[romm-tv-contract]"
+    private const val TAG = "romm-tv-contract"
+    private const val FINISHED_SHOWN_DAYS = 14L
+
+    /** Set when the app starts: RomM with your sign-in, and where to keep things. */
+    var romm: () -> RommClient = { error("Not set up") }
+    var folder: () -> File = { error("Not set up") }
+
+    const val HOUR = 3_600_000L
+    const val DAY = 24 * HOUR
+    const val WEEK = 7 * DAY
+    const val MONTH = 30 * DAY
+    const val YEAR = 365 * DAY
+
+    /** Someone's answer to an invitation, and when they gave it. */
+    data class Answer(val accept: Boolean, val at: Long)
+
+    data class Contract(
+        val collectionId: Int,
+        val owner: String,
+        val creator: String,
+        /** Everyone invited, the creator first. */
+        val players: List<String>,
+        val romId: Int,
+        val raGameId: Int,
+        val game: String,
+        val platform: String,
+        val cover: String?,
+        val created: Long,
+        val duration: Long,
+        val reward: String,
+        /** Invited players' answers, by lowercase RetroAchievements username. */
+        val answers: Map<String, Answer> = emptyMap(),
+        /** Who called it off (anyone in it can, any time), and when. */
+        val cancelledBy: String? = null,
+        val cancelledAt: Long = 0L,
+        /** Who marked the payout as paid, and when. */
+        val paidBy: String? = null,
+        val paidAt: Long = 0L,
+        /** Each player's progress in the game when they signed up (lowercase username). */
+        val starting: Map<String, Progress> = emptyMap(),
+        /** Someone finished the game (100%) before the deadline: they win and it ends right then. */
+        val wonBy: String? = null,
+        val wonAt: Long = 0L,
+    ) {
+        val wonEarly get() = wonBy != null
+
+        fun startingOf(user: String?) = user?.let { starting[it.lowercase()] }
+
+        val cancelled get() = cancelledBy != null
+        val paid get() = paidBy != null
+
+        /** Ended more than two weeks ago (shown under Past contracts). */
+        val past: Boolean
+            get() {
+                val cutoff = System.currentTimeMillis() - FINISHED_SHOWN_DAYS * DAY
+                return when {
+                    cancelled -> cancelledAt < cutoff
+                    started -> end < cutoff
+                    declinedByAll -> created < cutoff
+                    else -> false
+                }
+            }
+
+        val invited get() = players.filterNot { it.equals(creator, ignoreCase = true) }
+
+        fun answerOf(user: String?) = user?.let { answers[it.lowercase()] }
+
+        val accepted get() = invited.filter { answerOf(it)?.accept == true }
+        val declined get() = invited.filter { answerOf(it)?.accept == false }
+        val waitingOn get() = invited.filter { answerOf(it) == null }
+
+        /** Still waiting for someone to accept or decline. */
+        val pending get() = !cancelled && waitingOn.isNotEmpty()
+
+        /** Everyone invited said no. */
+        val declinedByAll get() = !cancelled && waitingOn.isEmpty() && accepted.isEmpty()
+
+        /** Everyone answered and at least one accepted: the clock is running (or has run out). */
+        val started get() = waitingOn.isEmpty() && accepted.isNotEmpty()
+
+        /** The clock starts with the last answer. */
+        val start: Long get() = if (started) invited.mapNotNull { answerOf(it)?.at }.maxOrNull() ?: created else 0L
+        val end: Long get() = if (started) (if (wonAt > 0) minOf(wonAt, start + duration) else start + duration) else 0L
+
+        val active get() = !cancelled && started && System.currentTimeMillis() < end
+        val finished get() = !cancelled && started && System.currentTimeMillis() >= end
+
+        /** Who's actually competing: the creator and everyone who accepted. */
+        val participants get() = listOf(creator) + accepted
+
+        fun involves(user: String?) = user != null && players.any { it.equals(user, ignoreCase = true) }
+
+        fun isCreator(user: String?) = user != null && creator.equals(user, ignoreCase = true)
+
+        /** Anyone in it can call it off until it's over: the creator any time, the others once they've accepted. */
+        fun cancelableBy(user: String?) =
+            !cancelled && !finished && !declinedByAll && (isCreator(user) || accepted.any { it.equals(user, ignoreCase = true) })
+
+        /** You've been invited and haven't answered yet. */
+        fun awaitingAnswerFrom(user: String?) = user != null && invited.any { it.equals(user, ignoreCase = true) } && answerOf(user) == null
+
+        fun opponents(me: String?) = (if (started) participants else players).filterNot { it.equals(me, ignoreCase = true) }
+    }
+
+    // ---- stored on RomM: the contract is a public collection; answers are public notes on the game
+
+    private fun parse(
+        collectionId: Int,
+        owner: String,
+        description: String,
+    ): Contract? {
+        val at = description.indexOf(MARKER)
+        if (at < 0) return null
+        return runCatching { fromJson(collectionId, owner, JSONObject(description.substring(at + MARKER.length).trim())) }.getOrNull()
+    }
+
+    private fun fromJson(
+        collectionId: Int,
+        owner: String,
+        o: JSONObject,
+    ): Contract {
+        val players = o.getJSONArray("players")
+        val created = o.optLong("created", o.optLong("start"))
+        val cancelledBy = o.optString("cancelledBy").ifBlank { null }
+        val paidBy = o.optString("paidBy").ifBlank { null }
+        val starting =
+            o.optJSONObject("starting")?.let { a ->
+                a.keys().asSequence().associateWith { k -> Progress.from(a.getJSONObject(k)) }
+            }.orEmpty()
+        val answers =
+            o.optJSONObject("answers")?.let { a ->
+                a.keys().asSequence().associateWith { k -> a.getJSONObject(k).let { Answer(it.getBoolean("accept"), it.getLong("at")) } }
+            }.orEmpty()
+        return Contract(
+            collectionId = collectionId,
+            owner = owner,
+            creator = o.optString("creator"),
+            players = (0 until players.length()).map { players.getString(it) },
+            romId = o.getInt("romId"),
+            raGameId = o.getInt("raGameId"),
+            game = o.optString("game"),
+            platform = o.optString("platform"),
+            cover = o.optString("cover").ifBlank { null },
+            created = created,
+            duration = o.optLong("duration", o.optLong("end") - created).coerceAtLeast(HOUR),
+            reward = o.optString("reward"),
+            answers = answers,
+            cancelledBy = cancelledBy,
+            cancelledAt = o.optLong("cancelledAt"),
+            paidBy = paidBy,
+            paidAt = o.optLong("paidAt"),
+            starting = starting,
+            wonBy = o.optString("wonBy").ifBlank { null },
+            wonAt = o.optLong("wonAt"),
+        )
+    }
+
+    private fun toJson(c: Contract): JSONObject =
+        JSONObject()
+            .put("v", 2)
+            .put("creator", c.creator)
+            .put("players", JSONArray(c.players))
+            .put("romId", c.romId)
+            .put("raGameId", c.raGameId)
+            .put("game", c.game)
+            .put("platform", c.platform)
+            .put("cover", c.cover.orEmpty())
+            .put("created", c.created)
+            .put("duration", c.duration)
+            .put("reward", c.reward)
+            .put("starting", JSONObject().apply { c.starting.forEach { (k, v) -> put(k, v.toJson()) } })
+
+    private fun cacheFile() = File(folder(), "contracts.json")
+
+    /** Contracts from the last time they were fetched (instant, works offline). */
+    fun cached(): List<Contract> =
+        runCatching {
+            val a = JSONArray(cacheFile().readText())
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                fromJson(o.getInt("id"), o.optString("owner"), o)
+            }
+        }.getOrDefault(emptyList())
+
+    private fun saveCache(
+        contracts: List<Contract>,
+    ) {
+        runCatching {
+            val array = JSONArray()
+            contracts.forEach { c ->
+                val answers = JSONObject()
+                c.answers.forEach { (k, v) -> answers.put(k, JSONObject().put("accept", v.accept).put("at", v.at)) }
+                array.put(
+                    toJson(c)
+                        .put("id", c.collectionId)
+                        .put("owner", c.owner)
+                        .put("answers", answers)
+                        .put("cancelledBy", c.cancelledBy.orEmpty())
+                        .put("cancelledAt", c.cancelledAt)
+                        .put("paidBy", c.paidBy.orEmpty())
+                        .put("paidAt", c.paidAt)
+                        .put("wonBy", c.wonBy.orEmpty())
+                        .put("wonAt", c.wonAt),
+                )
+            }
+            cacheFile().writeText(array.toString())
+        }
+    }
+
+    private val NOTE_TIME = Regex("^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}:\\d{2})")
+
+    /** RomM's note times ("2026-12-08T20:06:00.123456+00:00" and the like, UTC) as epoch millis. */
+    private fun noteTime(value: String): Long? {
+        val m = NOTE_TIME.find(value) ?: return null
+        return RaWeb.millis("${m.groupValues[1]} ${m.groupValues[2]}")
+    }
+
+    /** Every contract on the server (use [Contract.past] to split off old ones). Blocking. */
+    fun fetch(): List<Contract> {
+        val client = romm()
+        val base = client.collections().mapNotNull { c -> parse(c.id, c.ownerUsername, c.description) }
+        // Everyone's answers, from the notes on each contracted game
+        val notesByRom =
+            base.map { it.romId }.distinct().associateWith { romId ->
+                runCatching { client.romNotes(romId, TAG) }.getOrDefault(emptyList())
+            }
+        val contracts =
+            base.map { c ->
+                val answers = mutableMapOf<String, Answer>()
+                var cancelledBy: String? = null
+                var cancelledAt = 0L
+                var paidBy: String? = null
+                var paidAt = 0L
+                val starting = c.starting.toMutableMap()
+                var wonBy: String? = null
+                var wonAt = 0L
+                // Notes come newest first, so someone's latest answer wins
+                notesByRom[c.romId].orEmpty().forEach { note ->
+                    val at = note.content.indexOf(MARKER)
+                    if (at < 0) return@forEach
+                    val o = runCatching { JSONObject(note.content.substring(at + MARKER.length).trim()) }.getOrNull() ?: return@forEach
+                    if (o.optInt("contract") != c.collectionId) return@forEach
+                    val user = o.optString("user").lowercase()
+                    if (o.optString("answer") == "won") {
+                        // Someone hit 100%: the earliest finish (by RetroAchievements' unlock time) wins
+                        val at = o.optLong("at")
+                        val name = c.participants.firstOrNull { it.equals(o.optString("user"), ignoreCase = true) } ?: return@forEach
+                        if (at > 0 && (wonBy == null || at < wonAt)) {
+                            wonBy = name
+                            wonAt = at
+                        }
+                        return@forEach
+                    }
+                    if (o.optString("answer") == "paid") {
+                        val time = noteTime(note.createdAt) ?: return@forEach
+                        val name = c.players.firstOrNull { it.equals(user, ignoreCase = true) } ?: return@forEach
+                        if (paidBy == null || time < paidAt) {
+                            paidBy = name
+                            paidAt = time
+                        }
+                        return@forEach
+                    }
+                    if (o.optString("answer") == "cancel") {
+                        // The earliest call-off by someone in it counts
+                        val time = noteTime(note.createdAt) ?: return@forEach
+                        val name = c.players.firstOrNull { it.equals(user, ignoreCase = true) } ?: return@forEach
+                        if (cancelledBy == null || time < cancelledAt) {
+                            cancelledBy = name
+                            cancelledAt = time
+                        }
+                        return@forEach
+                    }
+                    if (user.isBlank() || user in answers) return@forEach
+                    if (c.invited.none { it.equals(user, ignoreCase = true) }) return@forEach
+                    val time = noteTime(note.createdAt) ?: return@forEach
+                    answers[user] = Answer(o.optString("answer") == "accept", time)
+                    // Their progress when they accepted
+                    o.optJSONObject("progress")?.let { starting[user] = Progress.from(it) }
+                }
+                c.copy(answers = answers, cancelledBy = cancelledBy, cancelledAt = cancelledAt, paidBy = paidBy, paidAt = paidAt, starting = starting, wonBy = wonBy, wonAt = wonAt)
+            }
+        saveCache(contracts)
+        return contracts
+            .sortedWith(compareBy<Contract> { if (it.active) 0 else if (it.pending) 1 else 2 }.thenByDescending { it.created })
+    }
+
+    /** The running contract you're in for this game, if any (from the last fetch). */
+    fun activeFor(
+        romId: Int,
+        me: String?,
+    ): Contract? =
+        cached().firstOrNull { c ->
+            c.romId == romId && c.active && c.participants.any { it.equals(me, ignoreCase = true) }
+        }
+
+    /** The contract you're in for this game that's running or waiting for answers, if any (from the last fetch). */
+    fun forGame(
+        romId: Int,
+        me: String?,
+    ): Contract? =
+        cached()
+            .filter { c -> c.romId == romId && c.involves(me) && c.answerOf(me)?.accept != false }
+            .filter { c -> c.active || c.pending }
+            .sortedBy { if (it.active) 0 else 1 }
+            .firstOrNull()
+
+    /** Someone's progress in the game before the contract: achievements and points already earned. */
+    data class Progress(val earned: Int, val total: Int, val points: Int, val totalPoints: Int) {
+        val fresh get() = earned == 0
+
+        fun describe() = if (fresh) "Fresh start" else "$earned of $total achievements ($points of $totalPoints points)"
+
+        fun toJson(): JSONObject = JSONObject().put("earned", earned).put("total", total).put("points", points).put("totalPoints", totalPoints)
+
+        companion object {
+            fun from(o: JSONObject) = Progress(o.optInt("earned"), o.optInt("total"), o.optInt("points"), o.optInt("totalPoints"))
+        }
+    }
+
+    /**
+     * Where everyone stands in the game right now. Someone with progress already has a head start (and can't earn
+     * those achievements again), so the app warns before creating or accepting. Blocking.
+     */
+    fun startingProgress(
+        key: String,
+        raGameId: Int,
+        users: List<String>,
+    ): Map<String, Progress> =
+        users.distinctBy { it.lowercase() }.associateWith { u ->
+            val g = RaWeb.game(key, u, raGameId)
+            Progress(g.earned, g.achievements.size, g.earnedPoints, g.points)
+        }
+
+    class CreateException(message: String, val needsSignIn: Boolean = false) : Exception(message)
+
+    /** Saves a new contract on the RomM server. The clock starts once everyone invited has answered. Blocking. */
+    fun create(
+        creator: String,
+        players: List<String>,
+        romId: Int,
+        raGameId: Int,
+        game: String,
+        platform: String,
+        cover: String?,
+        durationMillis: Long,
+        reward: String,
+        starting: Map<String, Progress> = emptyMap(),
+    ): Contract {
+        val everyone = (listOf(creator) + players).distinctBy { it.lowercase() }
+        val draft =
+            Contract(
+                0, "", creator, everyone, romId, raGameId, game, platform, cover, System.currentTimeMillis(), durationMillis, reward,
+                starting = starting.mapKeys { it.key.lowercase() },
+            )
+        val summary =
+            "RomM TV contract: ${everyone.joinToString(" vs ")} in $game.\n" +
+                "Runs ${durationName(durationMillis)} from when everyone has accepted.\n" +
+                "Payout: $reward\n\n"
+        val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(draft.created))
+        val name = "Contract: ${game.take(80)} ($stamp)"
+        val id =
+            try {
+                romm().createCollection(name, summary + MARKER + toJson(draft).toString(), true, listOf(romId))
+            } catch (e: RommException) {
+                if (e.code == 403) {
+                    throw CreateException(
+                        "Your RomM sign-in can't save contracts yet: RomM TV now needs permission to make collections, which is " +
+                            "where contracts are kept. Choose Sign in to RomM again, approve it, and the contract is created right after.",
+                        needsSignIn = true,
+                    )
+                }
+                throw e
+            }
+        return draft.copy(collectionId = id)
+    }
+
+    /** Accept or decline an invitation (kept as a public note on the game, so everyone sees it). Blocking. */
+    fun answer(
+        contract: Contract,
+        user: String,
+        accept: Boolean,
+        progress: Progress? = null,
+    ) {
+        val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", if (accept) "accept" else "decline")
+        progress?.let { data.put("progress", it.toJson()) }
+        romm().createRomNote(
+            contract.romId,
+            title = if (accept) "$user accepted a contract" else "$user declined a contract",
+            content =
+                (if (accept) "Accepted" else "Declined") + " the RomM TV contract from ${contract.creator} " +
+                    "(payout: ${contract.reward}).\n\n" + MARKER + data.toString(),
+            public = true,
+            tags = listOf(TAG),
+        )
+    }
+
+    /**
+     * Calls a contract off. Before anyone has accepted, the creator's cancel just removes it; otherwise it's
+     * marked cancelled (a public note on the game, like answers) so everyone sees who called it off. Blocking.
+     */
+    fun cancel(
+        contract: Contract,
+        user: String,
+    ) {
+        val client = romm()
+        if (contract.isCreator(user) && contract.accepted.isEmpty()) {
+            client.deleteCollection(contract.collectionId)
+            return
+        }
+        val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", "cancel")
+        client.createRomNote(
+            contract.romId,
+            title = "$user cancelled a contract",
+            content = "Cancelled the RomM TV contract from ${contract.creator} early (payout was: ${contract.reward}).\n\n" + MARKER + data.toString(),
+            public = true,
+            tags = listOf(TAG),
+        )
+    }
+
+    /** "6 hours", "3 days", "2 weeks", "6 months", "1 year". */
+    /** Marks a finished contract's payout as paid; it can't be sent as a receipt after that. Blocking. */
+    fun markPaid(
+        contract: Contract,
+        user: String,
+    ) {
+        val data = JSONObject().put("contract", contract.collectionId).put("user", user).put("answer", "paid")
+        romm().createRomNote(
+            contract.romId,
+            title = "Contract payout paid",
+            content = "$user marked the payout (${contract.reward}) of the RomM TV contract from ${contract.creator} as paid.\n\n" + MARKER + data.toString(),
+            public = true,
+            tags = listOf(TAG),
+        )
+    }
+
+    fun durationName(millis: Long): String {
+        fun plural(
+            n: Long,
+            word: String,
+        ) = if (n == 1L) "1 $word" else "$n ${word}s"
+        return when {
+            millis % YEAR == 0L -> plural(millis / YEAR, "year")
+            millis % MONTH == 0L -> plural(millis / MONTH, "month")
+            millis % WEEK == 0L -> plural(millis / WEEK, "week")
+            millis % DAY == 0L -> plural(millis / DAY, "day")
+            else -> plural((millis / HOUR).coerceAtLeast(1), "hour")
+        }
+    }
+
+    // ---- progress, from RetroAchievements
+
+    class Standing(
+        val user: String,
+        val score: Int,
+        val total: Int,
+        /** "milestones" (progression and win achievements) or "points". */
+        val unit: String,
+        /** When they last moved forward (for breaking ties: whoever got there first). */
+        val lastAt: Long?,
+        /** What they're doing in the game now, when it's this game. */
+        val presence: String,
+        /** When they reached 100% during the contract (counting achievements from before it too), or null. */
+        val finishedAt: Long? = null,
+    ) {
+        val finished get() = finishedAt != null
+        val fraction get() = if (finished) 1f else if (total > 0) score.toFloat() / total else 0f
+    }
+
+    /** Everyone's progress in the contract, leader first. Blocking; needs your RetroAchievements web API key. */
+    fun standings(
+        key: String,
+        contract: Contract,
+    ): List<Standing> =
+        contract.participants.map { player ->
+            val game = runCatching { RaWeb.game(key, player, contract.raGameId) }.getOrNull()
+            val profile = runCatching { RaWeb.profile(key, player) }.getOrNull()
+            val all = game?.achievements.orEmpty()
+            val milestones = all.filter { it.type == "progression" || it.type == "win_condition" }
+            val useMilestones = milestones.size >= 2
+            val counted = if (useMilestones) milestones else all
+            val inWindow =
+                counted.mapNotNull { a ->
+                    RaWeb.millis(a.firstEarned)?.takeIf { it in contract.start..contract.end }?.let { a to it }
+                }
+            // 100%: every counted achievement earned, whenever; it counts as a finish if the last one came during the contract
+            val allTimes = counted.map { RaWeb.millis(it.firstEarned) }
+            val completedAt = if (counted.isNotEmpty() && allTimes.all { it != null }) allTimes.maxOf { it!! } else null
+            Standing(
+                user = player,
+                finishedAt = completedAt?.takeIf { it in contract.start..contract.end },
+                score = if (useMilestones) inWindow.size else inWindow.sumOf { it.first.points },
+                total = if (useMilestones) milestones.size else all.sumOf { it.points },
+                unit = if (useMilestones) "milestones" else "points",
+                lastAt = inWindow.maxOfOrNull { it.second },
+                presence = profile?.takeIf { it.lastGameId == contract.raGameId }?.richPresence.orEmpty(),
+            )
+        }.sortedWith(
+            compareBy<Standing> { it.finishedAt ?: Long.MAX_VALUE }
+                .thenByDescending { it.score }
+                .thenBy { it.lastAt ?: Long.MAX_VALUE },
+        )
+
+    /**
+     * If someone has finished the game during a running contract, records it on the server (a note on the game, like
+     * answers) so the contract ends for everyone right away with them as the winner. Returns true if it just ended. Blocking.
+     */
+    fun checkFinish(
+        contract: Contract,
+        standings: List<Standing>,
+    ): Boolean {
+        if (!contract.active || contract.wonEarly) return false
+        val first = standings.filter { it.finished }.minByOrNull { it.finishedAt!! } ?: return false
+        val data = JSONObject().put("contract", contract.collectionId).put("user", first.user).put("answer", "won").put("at", first.finishedAt)
+        runCatching {
+            romm().createRomNote(
+                contract.romId,
+                title = "${first.user} won a contract early",
+                content = "${first.user} finished ${contract.game} on ${dateTime(first.finishedAt!!)}, winning the RomM TV contract " +
+                    "(payout: ${contract.reward}).\n\n" + MARKER + data.toString(),
+                public = true,
+                tags = listOf(TAG),
+            )
+        }.onFailure { return false }
+        return true
+    }
+
+    // ---- words
+
+    fun dateTime(millis: Long): String = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(millis))
+
+    /** "2h 14m left", "3 days left", or "Ended Dec 9, 8:00 PM". */
+    fun timeLeft(contract: Contract): String {
+        if (contract.cancelled) return "Cancelled by ${contract.cancelledBy}"
+        if (contract.declinedByAll) return "Declined"
+        if (contract.wonEarly) return "Won early by ${contract.wonBy} on ${dateTime(contract.wonAt)}"
+        if (contract.pending) return "Starts when everyone accepts"
+        val left = contract.end - System.currentTimeMillis()
+        if (left <= 0) return "Ended ${dateTime(contract.end)}"
+        val minutes = left / 60_000
+        return when {
+            minutes < 1 -> "Less than a minute left"
+            minutes < 60 -> "${minutes}m left"
+            minutes < 48 * 60 -> "${minutes / 60}h ${minutes % 60}m left"
+            minutes < 60L * 24 * 60 -> "${minutes / (24 * 60)} days left"
+            else -> "${minutes / (30L * 24 * 60)} months left"
+        }
+    }
+
+    /** How much of the time has gone (0..1), for the countdown bar. */
+    fun elapsed(contract: Contract): Float {
+        if (!contract.started) return 0f
+        val span = (contract.end - contract.start).coerceAtLeast(1)
+        return ((System.currentTimeMillis() - contract.start).toFloat() / span).coerceIn(0f, 1f)
+    }
+
+    fun versus(
+        contract: Contract,
+        me: String?,
+    ): String {
+        val others = contract.opponents(me)
+        val everyone = if (contract.started) contract.participants else contract.players
+        return if (contract.involves(me)) "You vs ${others.joinToString(", ")}" else everyone.joinToString(" vs ")
+    }
+}
