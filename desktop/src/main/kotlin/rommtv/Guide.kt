@@ -286,7 +286,7 @@ class Guide(private val title: String, platform: String, romId: Int, private val
         private const val HIDE = "(function(){var s=document.createElement('style');s.id='romm-hide';s.textContent='html{background:#0d1117!important}body{opacity:0!important}';(document.head||document.documentElement).appendChild(s);})()"
         private const val SHOW = "(function(){var s=document.getElementById('romm-hide');if(s)s.remove();})()"
         private const val DARK = "(function(){var s=document.createElement('style');s.textContent='html,body{background:#0d1117!important}::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#2a3444;border-radius:5px}::-webkit-scrollbar-track{background:#0d1117}';document.head.appendChild(s);})()"
-        private const val LIST = "JSON.stringify(Array.prototype.slice.call(document.querySelectorAll('a[href]')).filter(function(a){return /\\/faqs\\/\\d+\$/.test(a.pathname)&&(a.textContent||'').trim()}).map(function(a){return [a.textContent.trim().replace(/\\s+/g,' ').slice(0,90),a.href]}).slice(0,40))"
+        private const val LIST = "JSON.stringify(Array.prototype.slice.call(document.querySelectorAll('a[href]')).filter(function(a){return /\\/faqs\\/\\d+\$/.test(a.pathname)&&a.pathname.indexOf(location.pathname.replace(/\\/+\$/,'')+'/')===0&&(a.textContent||'').trim()}).map(function(a){return [a.textContent.trim().replace(/\\s+/g,' ').slice(0,90),a.href]}).slice(0,40))"
 
         /** GameFAQs' names for RomM's platforms. */
         private val SLUGS =
