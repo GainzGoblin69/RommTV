@@ -346,7 +346,7 @@ fun SettingsPage(state: AppState) {
                 "Earn achievements while you play, and see your profile.",
             ) { state.openRa() },
             Setting("Sync library", state.note.ifBlank { "${state.roms.size} games" }, "Looks for new games on your RomM server.") { state.scope.launch { state.refresh() } },
-            Setting("Continue where you left off", if (Settings.continuePlaying) "On" else "Off", "Games go on exactly where you stopped, also from your phone or TV. Off: they start at the title screen, with your in-game save.") {
+            Setting("Continue where you left off", if (Settings.continuePlaying) "On" else "Off", "Also from your phone or TV. Off: games start at their title screen.") {
                 Settings.continuePlaying = !Settings.continuePlaying
             },
             Setting("Full screen", if (Settings.fullScreen) "On" else "Off", "Also the F11 key.") { Settings.fullScreen = !Settings.fullScreen },
