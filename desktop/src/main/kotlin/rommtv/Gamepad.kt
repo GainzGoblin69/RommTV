@@ -37,10 +37,6 @@ object Gamepad {
     @Volatile
     var borrowed = false
 
-    /** Which of the four places for controllers are taken. */
-    @Volatile
-    var slots: List<Int> = emptyList()
-
     @Volatile
     private var leavingSince = 0L
 
@@ -115,6 +111,12 @@ object Gamepad {
             var lastInFront = System.currentTimeMillis()
             var letGo = false
             val state = Memory(16)
+            val own = Memory(MOST * ABOUT.toLong())
+            val makes = List(4) { Memory(4).apply { clear() } }
+            val here = BooleanArray(4)
+            var lookAgain = 0L
+            var idsAgain = 0L
+            var slim = emptyList<PadKind>()
             var held = 0
             var repeatAt = 0L
             while (true) {
@@ -122,15 +124,44 @@ object Gamepad {
                 var found = false
                 var key = 0
                 var leaving = false
-                val there = mutableListOf<Int>()
-                for (i in 0..3) {
-                    if (input.XInputGetState(i, state) != 0) continue
+                val read = System.currentTimeMillis()
+                val pads = mutableListOf<Pad>()
+                val real = mutableListOf<Players.Real>()
+
+                fun take(): Boolean {
                     found = true
-                    there += i
                     if (key == 0) key = key(state)
                     leaving = leaving || state.getShort(4).toInt() and 0x30 == 0x30
                     look(state)
+                    return isPressed(state)
                 }
+                if (pad != null) {
+                    for (n in 0 until pad.first.RommPads(own, MOST)) {
+                        val at = n * ABOUT
+                        state.write(4, own.getByteArray(at + 8L, 12), 0, 12)
+                        val vendor = own.getShort(at + 4L).toInt() and 0xFFFF
+                        val kind = Players.kind(vendor, own.getShort(at + 6L).toInt() and 0xFFFF)
+                        val id = "S%08x".format(own.getInt(at.toLong()))
+                        pads += Pad(id, id, kind, vendor = vendor, pressed = take())
+                    }
+                }
+                for (i in 0..3) {
+                    // Looking for one that isn't there is slow for Windows, so that's done less often
+                    if (!here[i] && read < lookAgain) continue
+                    val ids = if (!here[i] || read >= idsAgain) makes[i] else null
+                    val there =
+                        if (pad != null) pad.first.RommReal(i, own, ids).also { if (it != 0) state.write(4, own.getByteArray(0, 12), 0, 12) } != 0
+                        else input.XInputGetState(i, state) == 0
+                    here[i] = there
+                    if (!there) continue
+                    real += Players.Real(i, makes[i].getShort(0).toInt() and 0xFFFF, makes[i].getShort(2).toInt() and 0xFFFF, take())
+                }
+                if (read >= lookAgain) {
+                    lookAgain = read + 1200
+                    slim = JoyCons.holding
+                }
+                if (read >= idsAgain) idsAgain = read + 6000
+                if (!playing) Players.update(pads + Players.fromWindows(real, slim))
                 if (playing && runCatching { fromGame(state) }.getOrDefault(false)) {
                     found = true
                     if (key == 0) key = key(state)
@@ -145,7 +176,6 @@ object Gamepad {
                     onPanel()
                 }
                 panelHeld = false
-                slots = there
                 if (!leaving) leavingSince = 0 else if (leavingSince == 0L) leavingSince = System.currentTimeMillis()
                 if (connected != found) connected = found
                 val now = System.currentTimeMillis()
@@ -191,6 +221,13 @@ object Gamepad {
         val y = state.getShort(14).toInt()
         if (kotlin.math.abs(y) > 8000) stick = y / 32768f
     }
+
+    private const val MOST = 8
+    private const val ABOUT = 68
+
+    private fun isPressed(state: Memory) =
+        state.getShort(4).toInt() != 0 || state.getByte(6).toInt() and 0xFF > 90 || state.getByte(7).toInt() and 0xFF > 90 ||
+            (8L..14L step 2).any { kotlin.math.abs(state.getShort(it).toInt()) > 16000 }
 
     private val ARROWS = setOf(KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT)
 

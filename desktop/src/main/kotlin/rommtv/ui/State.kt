@@ -86,6 +86,9 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
     /** What's open over the page, last one last: Back closes that first. */
     val closers = androidx.compose.runtime.mutableStateListOf<() -> Unit>()
 
+    /** The page to change who's player 1, 2 and so on is open. */
+    var players by mutableStateOf(false)
+
     /** The menu music's settings are open. */
     var music by mutableStateOf(false)
 
@@ -394,6 +397,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
             closers.isNotEmpty() -> closers.last()()
             choosing != null -> choosing.complete(null)
             ra != null -> ra = ra?.from
+            players -> players = false
             music -> music = false
             open != null -> close()
             console != null -> {
@@ -408,6 +412,7 @@ class AppState(val scope: CoroutineScope, val session: RommSession = RommSession
         returning = null
         ra = null
         music = false
+        players = false
         open = null
         console = null
         tab = to

@@ -16,6 +16,14 @@ object SteamPad {
 
         @Suppress("FunctionName")
         fun RommPadPause(on: Int)
+
+        /** Everything it reads itself: 68 bytes each (an id, maker, model, what's pressed, a name). Returns how many. */
+        @Suppress("FunctionName")
+        fun RommPads(out: com.sun.jna.Pointer, most: Int): Int
+
+        /** One of Windows' own places: 1 if there's a controller. */
+        @Suppress("FunctionName")
+        fun RommReal(index: Int, pad: com.sun.jna.Pointer, ids: com.sun.jna.Pointer?): Int
     }
 
     private val files = listOf("SDL3.dll", "xinput1_4.dll", "dinput8.dll")

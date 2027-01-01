@@ -50,6 +50,7 @@ import rommtv.GamePause
 import rommtv.Gamepad
 import rommtv.Guide
 import rommtv.JohnnyMusic
+import rommtv.Players
 import rommtv.RaAccount
 import rommtv.Sounds
 import java.awt.Rectangle
@@ -177,6 +178,26 @@ fun PanelContent(state: AppState, panel: Panel) {
                 Wide("Choose another guide") { guide.others() }
                 Wide("Close the guide") { guide.close() }
                 Text("Right stick or mouse wheel scrolls, LB and RB turn the page.", color = Look.Quiet, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+        }
+        val pads = Players.pads
+        if (pads.size > 1) {
+            Part("PLAYERS") {
+                pads.forEachIndexed { i, pad ->
+                    androidx.compose.runtime.key(pad.key) {
+                        val number = Players.number(pad)
+                        val color = number?.let { playerColor(it) } ?: Look.Quiet
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            PadIcon(pad.kind, color, 40.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(number?.let { "Player $it" } ?: "Off", color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(pad.name, color = Look.Words, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (i > 0) Pill("▲") { Players.move(pad, -1) }
+                        }
+                    }
+                }
+                if (panel.playing && consoleOf(panel.rom)?.isSwitch == true) Text("A Switch game uses a new order the next time it starts.", color = Look.Quiet, fontSize = 13.sp, lineHeight = 18.sp)
             }
         }
         contract?.let { c ->

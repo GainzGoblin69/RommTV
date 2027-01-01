@@ -391,6 +391,22 @@ class PicturesTest {
             }
         })
         picture("9u-music") { music = true }
+        val some = listOf(
+            rommtv.Pad("1", "S1", rommtv.PadKind.STEAM, pressed = true), rommtv.Pad("2", "X0", rommtv.PadKind.JOYCONS),
+            rommtv.Pad("3", "X1", rommtv.PadKind.XBOX), rommtv.Pad("4", "S2", rommtv.PadKind.PRO), rommtv.Pad("5", "X3", rommtv.PadKind.PLAYSTATION, on = false),
+        )
+        rommtv.Players.pretend(*some.toTypedArray())
+        picture("9x-players") { players = true }
+        picture("9x-players-bar") { tab = Tab.HOME }
+        rommtv.Players.pretend(*rommtv.PadKind.entries.mapIndexed { i, k -> rommtv.Pad("$i", "S$i", k) }.toTypedArray())
+        picture("9y-all-pads") { players = true }
+        rommtv.Players.pretend(*some.toTypedArray())
+        picture("9t2-panel-players", page = { state ->
+            androidx.compose.foundation.layout.Box(Modifier.width(400.dp).fillMaxSize()) {
+                rommtv.ui.PanelContent(state, rommtv.ui.Panel(roms[4], true, rommtv.Front.Screen(java.awt.Rectangle(0, 0, 1360, 850), 1.0), rommtv.Guide("Turbo Fox", "gba", 4)))
+            }
+        })
+        rommtv.Players.pretend()
         RaAccount.set(null)
         RaWeb.site = before
         picture("9b-choice") { conflict = CompletableDeferred() }

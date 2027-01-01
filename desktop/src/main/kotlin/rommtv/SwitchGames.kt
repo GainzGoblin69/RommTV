@@ -330,7 +330,7 @@ class SwitchGames(private val client: RommClient) : OwnProgram {
         val env =
             mapOf(
                 "ROMM_LOADED" to loaded.path, "ROMM_DOCKED" to if (picture.docked) "1" else "0", "ROMM_SCALE" to picture.scale.toString(),
-                "ROMM_ANISO" to picture.aniso.toString(), "ROMM_FILTER" to picture.filter.toString(),
+                "ROMM_PLAYERS" to Players.asKinds, "ROMM_ANISO" to picture.aniso.toString(), "ROMM_FILTER" to picture.filter.toString(),
             ) + extrasFor(rom, game) + if (frames(rom.id) != OFF && framesReady()) mapOf("ROMM_FRAMES" to frames(rom.id)) else emptyMap()
         val started = System.currentTimeMillis()
         val process = start(listOf("-f", game.path), env)

@@ -9,3 +9,5 @@ EXPORTS
   XInputGetStateEx=XInputGetState @100 NONAME
   RommSteamPad
   RommPadPause
+  RommPads
+  RommReal

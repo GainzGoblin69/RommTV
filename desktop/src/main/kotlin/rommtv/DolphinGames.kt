@@ -123,13 +123,16 @@ class DolphinGames : OwnProgram {
 
     /** One controller as the whole file for GameCube ([gc]) or Wii controllers. */
     private fun pads(gc: Boolean, how: String): String =
-        Gamepad.slots.withIndex().joinToString("") { (player, slot) ->
+        Players.playing.take(4).withIndex().joinToString("") { (player, pad) ->
+            // With the files in the pad folder, the places are the players. Without, there's one controller, wherever it is
+            val slot = if (Players.needed) player else pad.source.last().digitToInt()
+            nintendo = pad.kind.nintendo
             val lines = if (gc) gameCube() else wiimote(how)
             "[${if (gc) "GCPad" else "Wiimote"}${player + 1}]\r\n" + (if (gc) "" else "Source = 1\r\n") + "Device = XInput/$slot/Gamepad\r\n" + lines.joinToString("") { (a, b) -> "$a = $b\r\n" }
         }
 
     /** Nintendo's controllers have A where Xbox ones have B. The letters are what games ask for. */
-    private val nintendo get() = Gamepad.switchPad || JoyCons.players > 0
+    private var nintendo = false
 
     private fun gameCube(): List<Pair<String, String>> {
         val buttons =
@@ -192,7 +195,7 @@ class DolphinGames : OwnProgram {
         val picture = presets().first { it.id == SwitchGames.preset(rom.id) }
         val settings =
             SETTINGS +
-                (0..3).map { listOf("Dolphin", "Core", "SIDevice$it", if (gc && (it == 0 || it < Gamepad.slots.size)) "6" else "0") } +
+                (0..3).map { listOf("Dolphin", "Core", "SIDevice$it", if (gc && (it == 0 || it < Players.playing.size)) "6" else "0") } +
                 listOf(
                     listOf("Dolphin", "Core", "WiimoteContinuousScanning", if (remotes > 0 || how == REAL) "True" else "False"),
                     listOf("GFX", "Settings", "InternalResolution", "${picture.scale}"),
@@ -213,12 +216,12 @@ class DolphinGames : OwnProgram {
                 else -> pads(false, how)
             },
         )
-        if (command().first().endsWith("Dolphin.exe")) SteamPad.prepare(app, Gamepad.steam || Gamepad.switchPad || testEnv.isNotEmpty())
+        if (command().first().endsWith("Dolphin.exe")) SteamPad.prepare(app, Players.needed)
 
         val builder =
             ProcessBuilder(command() + listOf("-u", user.path, "-b", "-e", playlist(game).path)).directory(app)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
-        if (Gamepad.steam || Gamepad.switchPad) builder.environment()["ROMM_PAD"] = "1"
+        if (Players.needed) Players.tell(builder.environment())
         builder.environment() += testEnv
         val started = System.currentTimeMillis()
         val process = builder.start()

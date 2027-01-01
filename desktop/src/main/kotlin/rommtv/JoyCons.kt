@@ -34,6 +34,16 @@ object JoyCons {
     /** How many players hold controllers that come through Slim right now. */
     val players get() = if (installed) status()?.optInt("players") ?: 0 else 0
 
+    /** What each of those players holds, in Slim's order. From Slim 1.23; an older one only says how many there are. */
+    val holding: List<PadKind>
+        get() {
+            val s = (if (installed) status() else null) ?: return emptyList()
+            val kinds = s.optJSONArray("pads")?.let { a -> (0 until a.length()).map { KINDS[a.optString(it)] ?: PadKind.JOYCONS } }
+            return kinds ?: List(s.optInt("players")) { PadKind.JOYCONS }
+        }
+
+    private val KINDS = mapOf("pair" to PadKind.JOYCONS, "left" to PadKind.JOYCON_LEFT, "right" to PadKind.JOYCON_RIGHT, "pro" to PadKind.PRO, "gamecube" to PadKind.GAMECUBE)
+
     /** The mode it's in now. */
     val mode get() = status()?.optString("mode").orEmpty()
 

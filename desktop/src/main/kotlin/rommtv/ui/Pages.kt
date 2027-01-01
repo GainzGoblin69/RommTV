@@ -55,6 +55,7 @@ import rommtv.Dirs
 import rommtv.Gamepad
 import rommtv.JoyCons
 import rommtv.MenuMusic
+import rommtv.Players
 import rommtv.LastSpot
 import rommtv.RaAccount
 import rommtv.Settings
@@ -354,14 +355,13 @@ fun SettingsPage(state: AppState) {
             Setting("Menu music", if (!MenuMusic.isSet) "Not set up" else if (MenuMusic.on) MenuMusic.playing ?: "On" else "Off", "Shuffles a music folder on your server while you're in the menus.") { state.music = true },
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },
             Setting(
-                "Controller",
-                if (Gamepad.steam) "Steam Controller" else if (Gamepad.switchPad) "Switch controller" else if (Gamepad.connected) "Connected" else "None found",
+                "Players",
+                Players.playing.let { p -> if (p.isEmpty()) "No controllers" else p.take(4).withIndex().joinToString(", ") { (i, pad) -> "P${i + 1} ${pad.name}" } },
                 when {
-                    Gamepad.steam && Gamepad.steamOpen -> "Quit Steam while you play: it makes this controller type and move the mouse."
-                    Gamepad.steam -> "Works here and in games. Steam doesn't need to be open."
-                    else -> "Xbox-style, Switch and Steam Controllers all work in the menus."
+                    Gamepad.steam && Gamepad.steamOpen -> "Quit Steam while you play: it makes the Steam Controller type and move the mouse."
+                    else -> "Choose which controller is player 1, 2, 3 and 4."
                 },
-            ) { },
+            ) { state.players = true },
             joyCons?.let { (value, about) ->
                 Setting("Joy-Con 2", value, about) {
                     JoyCons.automatic = !JoyCons.automatic

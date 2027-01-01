@@ -12,7 +12,10 @@ import rommtv.GameFiles
 import rommtv.Gamepad
 import rommtv.JoyCons
 import rommtv.Library
+import rommtv.Pad
+import rommtv.PadKind
 import rommtv.Player
+import rommtv.Players
 import rommtv.RaAccount
 import rommtv.RetroArch
 import rommtv.SteamPad
@@ -296,7 +299,7 @@ class RoundTripTest {
         val game = File(Dirs.temp, "buttons.gb").apply { writeBytes(buttonGame()) }
 
         fun play(steam: Boolean): Int {
-            Gamepad.steam = steam
+            if (steam) Players.pretend(Pad("S*", "S*", PadKind.STEAM)) else Players.pretend()
             val saves = File(Dirs.base, "saves/steam-$steam")
             RetroArch().apply {
                 testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
@@ -315,7 +318,87 @@ class RoundTripTest {
             assertNotEquals(0x77, play(steam = false), "Nothing pressed without it")
             assertFalse(File(Dirs.retroArch, "app/xinput1_4.dll").exists(), "Its files are gone again")
         } finally {
-            Gamepad.steam = false
+            Players.pretend()
+        }
+    }
+
+    /** Two made-up controllers, of which only the first is ever pressed: it reaches the game only as player 1. */
+    @Test
+    fun playerOrderReachesGames() {
+        assumeTrue(Dirs.isWindows)
+        Dirs.base = Files.createTempDirectory("romm order é").toFile()
+        val console = Consoles.find("gb", "gb")!!
+        val game = File(Dirs.temp, "buttons.gb").apply { parentFile.mkdirs(); writeBytes(buttonGame()) }
+
+        // As pad/xinput.c numbers them, by name when they have no address
+        fun id(name: String) = "S%08x".format(name.toByteArray().fold(0x811C9DC5.toInt()) { h, b -> (h xor b.toInt()) * 16777619 })
+        val pressed = Pad("a", id("Pretend controller"), PadKind.STEAM)
+        val quiet = Pad("b", id("Second controller"), PadKind.PRO)
+        var turn = 0
+
+        fun play(vararg order: Pad, during: () -> Unit = {}): Int {
+            Players.pretend(*order)
+            val saves = File(Dirs.base, "saves/order-${turn++}")
+            RetroArch().apply {
+                testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
+                testArgs = listOf("--max-frames=600")
+                testSeconds = 60
+                testEnv = mapOf("ROMM_PAD_TEST" to "1", "ROMM_PAD_TEST2" to "1")
+                ensure(console) { _, _, _ -> }
+                run(console, game, saves) { kotlin.concurrent.thread { during() } }
+            }
+            File(Dirs.retroArch, "last-run.txt").useLines { lines -> lines.filter { "XInput" in it || "Autoconf" in it || "DInput" in it }.take(8).forEach { println("  $it") } }
+            return saves.walkTopDown().first { it.extension == "srm" }.readBytes()[0].toInt()
+        }
+        try {
+            assertEquals(0x77, play(pressed, quiet), "Pressed by player 1")
+            assertNotEquals(0x77, play(quiet, pressed), "Pressed by player 2")
+            assertEquals(0x77, play(quiet.copy(on = false), pressed), "With the other one off, it's player 1")
+            assertNotEquals(0x77, play(pressed.copy(on = false), quiet), "Off is off")
+            assertEquals(
+                0x77,
+                play(quiet, pressed) {
+                    Thread.sleep(3500)
+                    Players.move(pressed, -1)
+                },
+                "Changed during the game",
+            )
+        } finally {
+            Players.pretend()
+        }
+    }
+
+    @Test
+    fun knowsControllers() {
+        Dirs.base = Files.createTempDirectory("romm pads").toFile()
+
+        fun real(index: Int, vendor: Int, product: Int) = Players.Real(index, vendor, product, false)
+        val two = Players.fromWindows(listOf(real(0, 0x045E, 0x0B13), real(1, 0x045E, 0x02FF)), listOf(PadKind.JOYCONS))
+        assertEquals(listOf(PadKind.JOYCONS, PadKind.XBOX), two.map { it.kind }, "One comes from Slim")
+        assertEquals(listOf(PadKind.JOYCON_LEFT, PadKind.JOYCON_RIGHT), Players.fromWindows(listOf(real(0, 0x045E, 0x02FF), real(1, 0x045E, 0x02FF)), listOf(PadKind.JOYCON_LEFT, PadKind.JOYCON_RIGHT)).map { it.kind })
+        val three = Players.fromWindows(listOf(real(0, 0x045E, 0x028E), real(1, 0x046D, 0xC21D), real(2, 0x045E, 0x028E)), emptyList())
+        assertEquals(listOf("Xbox 360 controller", "Logitech controller", "Xbox 360 controller"), three.map { it.name })
+        assertEquals(3, three.map { it.key }.distinct().size)
+        try {
+            Players.pretend()
+            Players.update(three)
+            assertEquals("X0,X1,X2", Players.asText)
+            Players.move(three[2], -1)
+            Players.move(three[2], -1)
+            assertEquals("X2,X0,X1", Players.asText)
+            Players.switch(three[0])
+            assertEquals("X2,X1,-X0", Players.asText)
+            assertEquals("v045e,-v045e,v046d", Players.asKinds)
+            assertEquals(listOf(1, null, 2), Players.pads.map { Players.number(it) })
+            // One goes, another comes
+            val steam = Pad("S1", "S00000001", PadKind.STEAM, vendor = 0x28DE)
+            Players.update(listOf(steam, three[2]))
+            assertEquals("X2,S00000001", Players.asText, "New ones go last")
+            Players.update(three)
+            assertEquals("X2,X1,-X0", Players.asText, "Remembered")
+        } finally {
+            Players.pretend()
+            Players.update(emptyList())
         }
     }
 
@@ -605,7 +688,7 @@ val there = "%~2\\" + path.replace('/', '\\')
                 listOf("Dolphin", "DSP", "Backend", "No Audio Output"),
             )
         dolphin.testEnv = mapOf("ROMM_PAD_TEST" to "1")
-        Gamepad.slots = listOf(0)
+        Players.pretend(Pad("S*", "S*", PadKind.STEAM))
         try {
             dolphin.ensure(rom) { text, d, t -> if (d == t || t == 0L) println("  $text") }
             println(File(Dirs.base, "dolphin/app/build_info.txt").takeIf { it.exists() }?.readText())
@@ -627,7 +710,7 @@ val there = "%~2\\" + path.replace('/', '\\')
             assertTrue(Regex("val=0080").containsMatchIn(log), "And is let go again")
             assertTrue("MyOwnSetting = 5" in File(user, "Config/Dolphin.ini").readText(), "Settings of your own stay")
         } finally {
-            Gamepad.slots = emptyList()
+            Players.pretend()
         }
     }
 

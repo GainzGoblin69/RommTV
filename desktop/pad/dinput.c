@@ -39,23 +39,26 @@ static ULONG WINAPI release(IDirectInput8W *p)
 static HRESULT WINAPI createDevice(IDirectInput8W *p, REFGUID g, LPDIRECTINPUTDEVICE8W *d, LPUNKNOWN u)
 {
     /* It's only named, never read, here: any real device will do */
-    return IDirectInput8_CreateDevice(REAL(p), IsEqualGUID(g, &instance) ? &GUID_SysMouse : g, d, u);
+    return IDirectInput8_CreateDevice(REAL(p), !memcmp(g, &instance, sizeof(GUID) - 1) ? &GUID_SysMouse : g, d, u);
 }
 static HRESULT WINAPI enumDevices(IDirectInput8W *p, DWORD type, LPDIENUMDEVICESCALLBACKW each, LPVOID data, DWORD flags)
 {
-    if (type == DI8DEVCLASS_GAMECTRL || type == DI8DEVCLASS_ALL) {
+    char text[8];
+    /* As many as RomM TV says it reads for the game */
+    int many = GetEnvironmentVariableA("ROMM_PADS", text, sizeof text) ? text[0] - '0' : 1;
+    for (int n = 0; n < many && (type == DI8DEVCLASS_GAMECTRL || type == DI8DEVCLASS_ALL); n++) {
         BOOL more;
         if (((Input *)p)->wide) {
             DIDEVICEINSTANCEW d;
             ZeroMemory(&d, sizeof d);
-            d.dwSize = sizeof d; d.guidInstance = instance; d.guidProduct = product;
+            d.dwSize = sizeof d; d.guidInstance = instance; d.guidInstance.Data4[7] = (BYTE)(7 + n); d.guidProduct = product;
             d.dwDevType = DI8DEVTYPE_GAMEPAD | (DI8DEVTYPEGAMEPAD_STANDARD << 8);
             lstrcpyW(d.tszInstanceName, WIDEN(NAME)); lstrcpyW(d.tszProductName, WIDEN(NAME));
             more = each(&d, data);
         } else {
             DIDEVICEINSTANCEA d;
             ZeroMemory(&d, sizeof d);
-            d.dwSize = sizeof d; d.guidInstance = instance; d.guidProduct = product;
+            d.dwSize = sizeof d; d.guidInstance = instance; d.guidInstance.Data4[7] = (BYTE)(7 + n); d.guidProduct = product;
             d.dwDevType = DI8DEVTYPE_GAMEPAD | (DI8DEVTYPEGAMEPAD_STANDARD << 8);
             lstrcpyA(d.tszInstanceName, NAME); lstrcpyA(d.tszProductName, NAME);
             more = ((LPDIENUMDEVICESCALLBACKA)each)(&d, data);

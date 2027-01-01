@@ -100,6 +100,8 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         }
         retroArch.resume = goOn || state != null
 
+        // Joy-Cons turn into other controllers for some games: who's which player is decided before that
+        Players.still = true
         val joyCons = own?.controllers(rom)
 
         onStep("Playing", 0, 0)
@@ -123,6 +125,7 @@ class Player(private val client: RommClient, val files: GameFiles, val retroArch
         JohnnyMusic.stop()
         GamePause.process = null
         if (console.addon) JoyCons.menus()
+        Players.still = false
         val plays = earlier + listOfNotNull(RommPlaySession(rom.id, Sync.SLOT, start, end, end - start).takeIf { end - start >= 1000 })
 
         onStep("Sending your save to RomM", 0, 0)

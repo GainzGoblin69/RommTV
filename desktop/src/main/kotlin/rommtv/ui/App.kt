@@ -64,10 +64,10 @@ fun App(state: AppState) {
     val tabButton = remember { FocusRequester() }
     var selected by remember { mutableStateOf(false) }
     if (state.signedIn) {
-        LaunchedEffect(state.tab, state.console?.name, state.open == null, state.ra == null, state.music) {
+        LaunchedEffect(state.tab, state.console?.name, state.open == null, state.ra == null, state.music, state.players) {
             // What was selected left with the old page. The new one may pick something itself (see returnHere)
             delay(120)
-            if (!selected && state.open == null && state.ra == null && !state.music && state.conflict == null) {
+            if (!selected && state.open == null && state.ra == null && !state.music && !state.players && state.conflict == null) {
                 state.returning = null
                 runCatching { tabButton.requestFocus() }
             }
@@ -127,6 +127,8 @@ fun App(state: AppState) {
             val ra = state.ra
             if (ra != null) {
                 RaPage(state, ra)
+            } else if (state.players) {
+                PlayersPage(state)
             } else if (state.music) {
                 MusicPage(state)
             } else if (open != null) {
@@ -148,7 +150,7 @@ fun App(state: AppState) {
                     }
                 }
             }
-            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null || state.music)
+            if (Gamepad.connected) Hints(Modifier.align(Alignment.BottomEnd).padding(18.dp), onGame = open != null || ra != null || state.music || state.players)
             state.news?.let { news ->
                 Selectable(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).width(620.dp), Gold.Ink, Gold.Deep, onClick = { state.openNews(news) }) {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(3.dp)) {
@@ -217,6 +219,7 @@ private fun TopBar(state: AppState, button: FocusRequester) {
             overflow = TextOverflow.Ellipsis,
         )
         if (state.update != null && state.updating.isEmpty()) Pill("Update to build ${state.update}", color = Look.Green) { state.installUpdate() }
+        PlayerStrip { state.players = true }
         RaAccount.current?.let { account ->
             Selectable(color = Color.Transparent, onClick = { state.openRa() }) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
