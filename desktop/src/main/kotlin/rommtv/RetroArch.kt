@@ -30,7 +30,7 @@ class RetroArch {
         val builder =
             ProcessBuilder(command).directory(exe.parentFile)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
-        val name = Players.pads.firstOrNull { it.on && it.source.startsWith("S") }?.kind?.label ?: "Controller"
+        val name = Players.playing.singleOrNull()?.kind?.label ?: "Controller"
         if (SteamPad.prepare(exe.parentFile, Players.needed, name)) Players.tell(builder.environment())
         builder.environment() += testEnv
         return builder.start()

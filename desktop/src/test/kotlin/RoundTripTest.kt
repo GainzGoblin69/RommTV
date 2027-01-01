@@ -336,12 +336,12 @@ class RoundTripTest {
         val quiet = Pad("b", id("Second controller"), PadKind.PRO)
         var turn = 0
 
-        fun play(vararg order: Pad, during: () -> Unit = {}): Int {
+        fun play(vararg order: Pad, frames: Int = 600, during: () -> Unit = {}): Int {
             Players.pretend(*order)
             val saves = File(Dirs.base, "saves/order-${turn++}")
             RetroArch().apply {
                 testConfig = "video_driver = \"gdi\"\naudio_enable = \"false\"\nvideo_fullscreen = \"false\"\npause_nonactive = \"false\"\n"
-                testArgs = listOf("--max-frames=600")
+                testArgs = listOf("--max-frames=$frames")
                 testSeconds = 60
                 testEnv = mapOf("ROMM_PAD_TEST" to "1", "ROMM_PAD_TEST2" to "1")
                 ensure(console) { _, _, _ -> }
@@ -357,7 +357,7 @@ class RoundTripTest {
             assertNotEquals(0x77, play(pressed.copy(on = false), quiet), "Off is off")
             assertEquals(
                 0x77,
-                play(quiet, pressed) {
+                play(quiet, pressed, frames = 200_000) {
                     Thread.sleep(3500)
                     Players.move(pressed, -1)
                 },
