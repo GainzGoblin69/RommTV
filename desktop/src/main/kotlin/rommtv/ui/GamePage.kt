@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -61,6 +63,7 @@ import com.swordfish.lemuroid.lib.romm.RommState
 import com.swordfish.lemuroid.lib.romm.RommStates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rommtv.Activity
 import rommtv.DolphinGames
@@ -166,7 +169,10 @@ fun GamePage(
     }
     Box(Modifier.fillMaxSize()) {
         SoftPicture(state.session, shots.getOrNull(shot) ?: listOfNotNull(state.client.coverUrl(rom)))
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(22.dp)) {
+        val scroll = rememberScrollState()
+        val scope = rememberCoroutineScope()
+        PageTop.On { scroll.animateScrollTo(0) }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(22.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(34.dp)) {
                 Box(Modifier.width(250.dp).aspectRatio(0.75f).clip(RoundedCornerShape(12.dp)).background(Look.Panel)) {
                     Cover(state.session, state.client.coverUrl(rom), Modifier.fillMaxSize())
@@ -202,7 +208,16 @@ fun GamePage(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        // What's above can't be selected, so reaching these scrolls all the way up, if they still fit then
+                        Modifier.onFocusChanged {
+                            if (it.hasFocus && scroll.viewportSize > 620) scope.launch {
+                                delay(200)
+                                scroll.animateScrollTo(0)
+                            }
+                        },
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Pill(if (busy) "Please wait…" else "Play", Modifier.focusRequester(play), Look.Green) { state.play(rom) }
                         Pill("Pick a save" + ((info?.saves.orEmpty().size + places.size).takeIf { it > 0 }?.let { " ($it)" } ?: "")) { if (state.busyWith == null) picking = true }
                         if (console?.addon == true || console?.sharpness != null) Pill("Graphics: ${preset.replaceFirstChar(Char::uppercase)}") { if (state.busyWith == null) graphics = true }

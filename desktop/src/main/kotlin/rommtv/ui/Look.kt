@@ -42,6 +42,20 @@ object Look {
     val Danger = Color(0xFFC62828)
 }
 
+/** Pages whose top can't be selected: pressing up with nothing left to go to scrolls there. */
+object PageTop {
+    private val pages = mutableListOf<suspend () -> Unit>()
+
+    suspend fun go() = pages.lastOrNull()?.invoke()
+
+    @Composable
+    fun On(up: suspend () -> Unit) =
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            pages += up
+            onDispose { pages -= up }
+        }
+}
+
 /** A button for mouse, keyboard and controller: the lime outline shows which one is selected. */
 @Composable
 fun Pill(

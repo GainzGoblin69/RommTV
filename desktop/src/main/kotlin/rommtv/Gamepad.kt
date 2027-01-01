@@ -117,6 +117,7 @@ object Gamepad {
             var lookAgain = 0L
             var idsAgain = 0L
             var slim = emptyList<PadKind>()
+            var slimIsSony = false
             var held = 0
             var repeatAt = 0L
             while (true) {
@@ -159,9 +160,10 @@ object Gamepad {
                 if (read >= lookAgain) {
                     lookAgain = read + 1200
                     slim = JoyCons.holding
+                    slimIsSony = slim.isNotEmpty() && JoyCons.mode.startsWith("PS")
                 }
                 if (read >= idsAgain) idsAgain = read + 6000
-                if (!playing) Players.update(pads + Players.fromWindows(real, slim))
+                if (!playing) Players.update(if (slimIsSony) Players.fromSlim(pads, slim) + Players.fromWindows(real, emptyList()) else pads + Players.fromWindows(real, slim))
                 if (playing && runCatching { fromGame(state) }.getOrDefault(false)) {
                     found = true
                     if (key == 0) key = key(state)
@@ -250,10 +252,33 @@ object Gamepad {
 
     private fun inFront() = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null
 
-    /** Does nothing while another window (the game) is in front. */
-    private fun press(code: Int) =
+    private val raising = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Does nothing while another window (the game) is in front, unless the panel is open: then it's for the panel. */
+    fun press(code: Int) {
+        val panel = Front.panel
+        if (panel != null && panel.isShowing && !Front.isInFront(panel)) {
+            // The guide, or a click on it, took the front. The panel takes it back, and then it's pressed
+            if (!raising.compareAndSet(false, true)) return
+            thread(isDaemon = true) {
+                try {
+                    Front.raise(panel)
+                    // The selection comes back a moment after the window does
+                    Thread.sleep(250)
+                } finally {
+                    raising.set(false)
+                }
+                send(code)
+            }
+            return
+        }
+        send(code)
+    }
+
+    private fun send(code: Int) =
         SwingUtilities.invokeLater {
-            val target = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: Front.focus() ?: return@invokeLater
+            val panel = Front.panel?.takeIf { it.isShowing }
+            val target = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: panel?.let { it.mostRecentFocusOwner ?: it } ?: Front.focus() ?: return@invokeLater
             for (id in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
                 target.dispatchEvent(KeyEvent(target, id, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED))
             }

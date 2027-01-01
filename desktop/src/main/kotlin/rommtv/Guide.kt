@@ -44,6 +44,9 @@ class Guide(private val title: String, platform: String, romId: Int, private val
     private var scrollTo = 0
     private var jumped = false
 
+    /** Games whose page turned out to have no guides: the same game on another console may. */
+    private val without = mutableSetOf<String>()
+
     @Volatile
     private var url = ""
 
@@ -122,13 +125,25 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                 status = if (back) "Back where you left off" else "Guide ready"
             }
             finding && "/search" in url -> {
+                for (w in without) edge.run("document.querySelectorAll(${JSONObject.quote("a[href*='$w']")}).forEach(function(a){a.remove()})")
                 val game = text("(${GuideFinder.PICK_GAME_JS.replace(SITE, site).replace("gamefaqs\\.gamespot\\.com", host())})(${JSONObject.quote(title)}, ${JSONObject.quote(slug)})")
-                if (game.isBlank()) failed() else edge.go(game)
+                when {
+                    // Another console's page only if it's exactly this game
+                    game.isNotBlank() && (without.isEmpty() || GuideFinder.slugScore(game.replace(site, SITE), title, slug) >= 10) -> edge.go(game)
+                    without.isNotEmpty() -> none()
+                    else -> failed()
+                }
             }
             Regex("/faqs/?(\\?.*)?$").containsMatchIn(url) ->
                 if (finding) {
                     val best = text("(${GuideFinder.PICK_GUIDE_JS})()")
-                    if (best.isBlank()) failed() else edge.go(best)
+                    if (best.isNotBlank()) {
+                        edge.go(best)
+                        return
+                    }
+                    Timber.i("Guide: no guides at $url")
+                    val here = Regex("/[a-z0-9]+/\\d+-[a-z0-9-]+").find(url)?.value
+                    if (here == null || !without.add(here) || without.size > 4) none() else search()
                 } else {
                     val all = JSONArray(text(LIST))
                     choices = (0 until all.length()).map { all.getJSONArray(it) }.map { it.getString(0) to it.getString(1) }.distinctBy { it.second }
@@ -140,12 +155,28 @@ class Guide(private val title: String, platform: String, romId: Int, private val
 
     private fun host() = Regex.escape(site.substringAfter("://")).replace("\\Q", "").replace("\\E", "").replace(".", "\\.")
 
-    /** It can't find it by itself: the search is shown, to pick with the mouse. */
+    private fun none() {
+        finding = false
+        status = "GameFAQs has no guide for $title."
+        edge.run(SHOW)
+    }
+
+    /** It can't find it by itself: what was found is listed in the panel, and shown to pick with the mouse. */
     private fun failed() {
+        val about = text("document.title")
+        Timber.i("Guide: nothing found at $url, “$about”")
+        if (Regex("(?i)just a moment|attention|verif|human|robot|security|denied").containsMatchIn(about)) {
+            // Still looking: it goes on by itself after that
+            status = "GameFAQs wants to check that you're a person. Do that in the window with the mouse, once, and the guide opens by itself."
+            edge.run(SHOW)
+            return
+        }
         finding = false
         picking = true
         edge.run(SHOW)
-        status = "Couldn't find $title by itself. Pick it in the window with the mouse, then a guide."
+        val found = runCatching { JSONArray(text(GAMES)) }.getOrDefault(JSONArray())
+        choices = (0 until found.length()).map { found.getJSONArray(it) }.map { it.getString(0) to it.getString(1) }.distinctBy { it.second }.take(12)
+        status = if (choices.isEmpty()) "Couldn't find $title by itself. Pick it in the window with the mouse, then a guide." else "Couldn't find $title by itself. Is it one of these?"
         if ("/search" !in url) edge.go("$site/search?game=" + java.net.URLEncoder.encode(title, "UTF-8"))
     }
 
@@ -180,12 +211,17 @@ class Guide(private val title: String, platform: String, romId: Int, private val
             if (list != null) edge.go(list) else search()
         }
 
+    /** Whether a guide is open, and not a page on the way to one. */
+    val isGuide get() = isGuide(url)
+
     fun choose(address: String) =
         quietly("open that guide") {
             picking = true
             choices = emptyList()
             scrollTo = 0
             status = "Opening the guide…"
+            // A game instead of a guide: its best one
+            if (address.endsWith("/faqs")) finding = true
             edge.go(address)
         }
 
@@ -196,7 +232,7 @@ class Guide(private val title: String, platform: String, romId: Int, private val
             choices = emptyList()
             val last = saved()
             scrollTo = last.optInt("scroll")
-            edge.go(last.optString("url"))
+            last.optString("url").takeIf { it.isNotBlank() }?.let { edge.go(it) }
         }
 
     fun find(words: String) =
@@ -320,6 +356,8 @@ class Guide(private val title: String, platform: String, romId: Int, private val
                 Timber.i("Guide: edges $last")
                 Front.panelOnTop()
                 shown = area
+                // Edge puts itself in front as it opens; the controller is for the panel
+                Front.panel?.let { Front.raise(it) }
                 return
             }
             Thread.sleep(100)
@@ -334,6 +372,9 @@ class Guide(private val title: String, platform: String, romId: Int, private val
         private const val SHOW = "(function(){var s=document.getElementById('romm-hide');if(s)s.remove();})()"
         private const val DARK = "(function(){var s=document.createElement('style');s.textContent='html,body{background:#0d1117!important}::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#2a3444;border-radius:5px}::-webkit-scrollbar-track{background:#0d1117}';document.head.appendChild(s);})()"
         private const val LIST = "JSON.stringify(Array.prototype.slice.call(document.querySelectorAll('a[href]')).filter(function(a){return /\\/faqs\\/\\d+\$/.test(a.pathname)&&a.pathname.indexOf(location.pathname.replace(/\\/+\$/,'')+'/')===0&&(a.textContent||'').trim()}).map(function(a){return [a.textContent.trim().replace(/\\s+/g,' ').slice(0,90),a.href]}).slice(0,40))"
+
+        /** The games on a page of search results, each to its list of guides. */
+        private const val GAMES = "JSON.stringify(Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){var m=a.pathname.match(/^\\/([a-z0-9]+)\\/\\d+-[a-z0-9-]+\\/?$/);return m&&a.textContent.trim()?[a.textContent.trim().replace(/\\s+/g,' ').slice(0,70)+' ('+m[1].toUpperCase()+')',a.origin+a.pathname.replace(/\\/$/,'')+'/faqs']:null}).filter(Boolean))"
 
         /** GameFAQs' names for RomM's platforms. */
         private val SLUGS =

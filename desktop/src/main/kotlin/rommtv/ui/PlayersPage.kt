@@ -60,8 +60,10 @@ fun PlayersPage(state: AppState) {
         delay(60)
         runCatching { first.requestFocus() }
     }
+    val scroll = rememberScrollState()
+    PageTop.On { scroll.animateScrollTo(0) }
     Column(
-        Modifier.fillMaxSize().background(Look.Ground).verticalScroll(rememberScrollState()).padding(horizontal = 48.dp, vertical = 40.dp),
+        Modifier.fillMaxSize().background(Look.Ground).verticalScroll(scroll).padding(horizontal = 48.dp, vertical = 40.dp),
         Arrangement.spacedBy(14.dp),
     ) {
         Text("Players", color = Look.Words, fontSize = 34.sp, fontWeight = FontWeight.Bold)

@@ -154,6 +154,16 @@ class PicturesTest {
             wait()
             press(listOf(Key.DirectionDown, Key.Enter))
             assertTrue(state.open != null, "Home: a game opens")
+            repeat(4) { wait() }
+            val top = look()
+            press(List(5) { Key.DirectionDown })
+            assertTrue(!top.contentEquals(look()), "A game's page scrolls down")
+            press(List(7) { Key.DirectionUp })
+            repeat(6) { wait() }
+            val again = look()
+            val same = top.indices.step(4).count { top[it] == again[it] } * 4.0 / top.size
+            println("Back at the top: $same the same")
+            assertTrue(same > 0.97, "And all the way up again: $same")
             press(listOf(Key.Escape, Key.DirectionRight, Key.Enter))
             assertTrue(state.open != null, "Home: another game opens after coming back")
             press(listOf(Key.Escape))
@@ -202,7 +212,7 @@ class PicturesTest {
                 press(listOf(Key.Escape, Key.PageUp))
                 assertTrue(state.tab == Tab.HOME)
                 wait()
-                press(List(5) { Key.DirectionRight } + Key.Enter)
+                press(listOf(Key.DirectionLeft, Key.Enter))
                 assertTrue(state.ra != null, "Your name opens your profile")
 
                 fun waitFor(what: String, ready: () -> Boolean) {

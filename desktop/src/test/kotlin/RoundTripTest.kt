@@ -379,6 +379,9 @@ class RoundTripTest {
         val three = Players.fromWindows(listOf(real(0, 0x045E, 0x028E), real(1, 0x046D, 0xC21D), real(2, 0x045E, 0x028E)), emptyList())
         assertEquals(listOf("Xbox 360 controller", "Logitech controller", "Xbox 360 controller"), three.map { it.name })
         assertEquals(3, three.map { it.key }.distinct().size)
+        val sony = Pad("S1", "S1", PadKind.PLAYSTATION, vendor = 0x054C)
+        val slims = Players.fromSlim(listOf(sony, sony.copy("S2", "S2")), listOf(PadKind.JOYCONS))
+        assertEquals(listOf("S1" to PadKind.PLAYSTATION, "S2" to PadKind.JOYCONS), slims.map { it.source to it.kind }, "Slim's PS5 mode")
         try {
             Players.pretend()
             Players.update(three)

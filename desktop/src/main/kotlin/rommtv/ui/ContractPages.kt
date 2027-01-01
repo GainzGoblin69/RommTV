@@ -268,7 +268,9 @@ fun ContractPage(state: AppState, contract: Contracts.Contract, key: String, use
         }
     }
 
-    Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(32.dp)) {
+    val scroll = rememberScrollState()
+    PageTop.On { scroll.animateScrollTo(0) }
+    Row(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 48.dp, vertical = 32.dp), Arrangement.spacedBy(32.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ContractStamp()
             ContractCover(state, c.cover, Modifier.width(210.dp).height(280.dp))
@@ -549,7 +551,9 @@ fun NewContractPage(state: AppState, place: RaPlace, key: String, user: String) 
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    PageTop.On { list.animateScrollToItem(0) }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Column(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(6.dp)) {
                 Small("NEW CONTRACT  ·  STEP ${draft.step + 1} OF 4", Gold.Bright)
@@ -753,7 +757,9 @@ fun ReceiptPage(state: AppState, key: String, user: String) {
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    PageTop.On { list.animateScrollToItem(0) }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Small("SEND A RECEIPT", Gold.Bright)

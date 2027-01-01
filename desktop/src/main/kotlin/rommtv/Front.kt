@@ -33,6 +33,8 @@ object Front {
 
     private fun handle(w: Window) = HWND(Native.getWindowPointer(w))
 
+    fun isInFront(w: Window) = !Dirs.isWindows || runCatching { isFront(w) }.getOrDefault(true)
+
     private fun isFront(w: Window) = User32.INSTANCE.GetForegroundWindow()?.pointer == handle(w).pointer
 
     /** Blocking, for up to a few seconds: tries until it's done. Not on the window's own thread. */

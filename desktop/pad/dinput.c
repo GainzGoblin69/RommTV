@@ -41,6 +41,31 @@ static HRESULT WINAPI createDevice(IDirectInput8W *p, REFGUID g, LPDIRECTINPUTDE
     /* It's only named, never read, here: any real device will do */
     return IDirectInput8_CreateDevice(REAL(p), !memcmp(g, &instance, sizeof(GUID) - 1) ? &GUID_SysMouse : g, d, u);
 }
+/*
+ * Windows does list Switch and PlayStation controllers, as something other than Xbox-style ones. RetroArch would give
+ * the same controller a second player that way, so the ones xinput.c already reads are left out.
+ */
+typedef struct { LPDIENUMDEVICESCALLBACKW each; LPVOID data; WORD known[8][2]; int many; } Filter;
+typedef struct { DWORD id; WORD vendor, product; BYTE rest[60]; } About; /* as in xinput.c */
+
+/* The start of both kinds of DIDEVICEINSTANCE is the same, and this only needs that */
+static BOOL CALLBACK others(LPCDIDEVICEINSTANCEW d, LPVOID p)
+{
+    Filter *f = p;
+    for (int i = 0; i < f->many; i++)
+        if (d->guidProduct.Data1 == (DWORD)MAKELONG(f->known[i][0], f->known[i][1])) return DIENUM_CONTINUE;
+    return f->each(d, f->data);
+}
+
+static void fillFilter(Filter *f)
+{
+    About all[8];
+    HMODULE m = LoadLibraryA("xinput1_4.dll");
+    int(WINAPI *pads)(About *, int) = m ? (void *)GetProcAddress(m, "RommPads") : NULL;
+    f->many = pads ? pads(all, 8) : 0;
+    for (int i = 0; i < f->many; i++) { f->known[i][0] = all[i].vendor; f->known[i][1] = all[i].product; }
+}
+
 static HRESULT WINAPI enumDevices(IDirectInput8W *p, DWORD type, LPDIENUMDEVICESCALLBACKW each, LPVOID data, DWORD flags)
 {
     char text[8];
@@ -65,7 +90,11 @@ static HRESULT WINAPI enumDevices(IDirectInput8W *p, DWORD type, LPDIENUMDEVICES
         }
         if (more == DIENUM_STOP) return DI_OK;
     }
-    return IDirectInput8_EnumDevices(REAL(p), type, each, data, flags);
+    {
+        Filter f = {each, data, {{0}}, 0};
+        fillFilter(&f);
+        return IDirectInput8_EnumDevices(REAL(p), type, others, &f, flags);
+    }
 }
 static HRESULT WINAPI status(IDirectInput8W *p, REFGUID g) { return IDirectInput8_GetDeviceStatus(REAL(p), g); }
 static HRESULT WINAPI panel(IDirectInput8W *p, HWND w, DWORD f) { return IDirectInput8_RunControlPanel(REAL(p), w, f); }

@@ -1,5 +1,5 @@
 /*
- * Lets the Steam Controller and Switch controllers work without Steam and without a driver.
+ * Lets the Steam Controller, Switch and PlayStation controllers work without Steam and without a driver.
  *
  * Windows lists the first as a keyboard and mouse only, and the others as something few games understand. SDL (zlib
  * license) can read them, so this offers what SDL reads under the names of Windows' own Xbox controller functions. RomM TV reads its menus' buttons through it, and a
@@ -25,7 +25,7 @@ static CRITICAL_SECTION lock;
 static HANDLE looked;             /* set after the first look for a controller */
 static State now;                 /* guarded by lock */
 static volatile LONG here, first; /* what's connected now (see RommSteamPad); ever connected, so it keeps the first place */
-static volatile LONG paused;      /* Switch controllers are left to someone else for now */
+static volatile LONG paused;      /* Switch and PlayStation controllers are left to someone else for now */
 static BOOL game;                 /* started by RomM TV beside a game */
 
 /*
@@ -173,6 +173,8 @@ static void switchPads(const char *on)
 {
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, on);
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, on);
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, on);
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, on);
 }
 
 static DWORD WINAPI watch(void *unused)
@@ -294,7 +296,7 @@ static DWORD WINAPI watch(void *unused)
         {
             LONG kind = 0;
             for (int i = 0; i < mines; i++) {
-                LONG k = mine[i].vendor == 0x057E ? 2 : 1;
+                LONG k = mine[i].vendor == 0x057E ? 2 : mine[i].vendor == 0x28DE ? 1 : 3;
                 if (!kind || k < kind) kind = k;
             }
             InterlockedExchange(&here, kind);
@@ -336,7 +338,7 @@ static BOOL CALLBACK begin(INIT_ONCE *o, void *p, void **c)
         m = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\RommTvOrder");
         if (m) orders = MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(Orders));
         if (orders) ordersSeen = orders->version;
-        /* Without one: a Steam or Switch controller first, then Windows' own */
+        /* Without one: a controller SDL reads first, then Windows' own */
         readOrder(size && size < sizeof order ? order : "S*,X0,X1,X2");
         arrange();
     }
@@ -352,10 +354,10 @@ static void ready(void)
     if (game) WaitForSingleObject(looked, 4000);
 }
 
-/* Leaves Switch controllers alone (1) while another program talks to them, or reads them again (0) */
+/* Leaves Switch and PlayStation controllers alone (1) while another program talks to them, or reads them again (0) */
 __declspec(dllexport) void WINAPI RommPadPause(int on) { InterlockedExchange(&paused, on); ready(); }
 
-/* 1 while a Steam Controller is connected, 2 for a Switch controller, 0 for neither */
+/* 1 while a Steam Controller is connected, 2 for a Switch controller, 3 for another that SDL reads, 0 for none */
 __declspec(dllexport) int WINAPI RommSteamPad(void) { ready(); return here; }
 
 typedef struct { DWORD id; WORD vendor, product; Pad pad; char name[48]; } About;

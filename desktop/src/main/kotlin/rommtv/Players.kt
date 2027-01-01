@@ -204,6 +204,19 @@ object Players {
         }
     }
 
+    /**
+     * The same for the ones this app reads itself: in Slim's PS5 mode its players are PlayStation controllers. They
+     * come after any real ones.
+     */
+    fun fromSlim(pads: List<Pad>, slim: List<PadKind>): List<Pad> {
+        val made = pads.filter { it.kind == PadKind.PLAYSTATION }.takeLast(slim.size)
+        val seen = mutableMapOf<PadKind, Int>()
+        return pads.map { p ->
+            val held = slim.getOrNull(made.indexOf(p)) ?: return@map p
+            p.copy(key = "slim:${held.name}#${seen.merge(held, 1, Int::plus)}", kind = held, name = held.label)
+        }
+    }
+
     /** Only the automatic tests use this. */
     fun pretend(vararg some: Pad) {
         still = some.isNotEmpty()

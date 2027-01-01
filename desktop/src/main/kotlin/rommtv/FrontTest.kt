@@ -1,5 +1,6 @@
 package rommtv
 
+import timber.log.Timber
 import java.awt.KeyboardFocusManager
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -34,7 +35,7 @@ object FrontTest {
             val game = ProcessBuilder("mspaint.exe").start()
             Thread.sleep(6000)
             val behind = Front.current()
-            val rom = com.swordfish.lemuroid.lib.romm.RommRom(1, 1, "gb", "gb", "Test Game", "t.gb", 1_000L, null, null, emptyList())
+            val rom = com.swordfish.lemuroid.lib.romm.RommRom(1, 1, "gba", "gba", "Mr. Driller 2", "t.gba", 1_000L, null, null, emptyList())
             javax.swing.SwingUtilities.invokeAndWait { state.openPanel(rom, true) }
             Thread.sleep(4000)
             val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -42,10 +43,34 @@ object FrontTest {
             val over = Front.current() != behind && listening()
             val area = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
             javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(area), "png", File(out.path + ".png"))
+            // A controller moves through it, also after another window or the guide took the front
+            val panel = state.panel!!
+
+            fun moves(): Boolean {
+                val was = panel.selected
+                Gamepad.press(java.awt.event.KeyEvent.VK_DOWN)
+                Thread.sleep(4000)
+                val first = panel.selected
+                Gamepad.press(java.awt.event.KeyEvent.VK_DOWN)
+                Thread.sleep(700)
+                Timber.i("Panel: $was, $first, ${panel.selected}")
+                return first.isNotBlank() && first != panel.selected
+            }
+            val plain = moves()
+            Front.giveBack(behind)
+            Thread.sleep(1500)
+            val lost = Front.current() == behind
+            val stolen = moves()
+            panel.guide.open(panel.guideArea)
+            for (i in 1..40) if (panel.guide.status.startsWith("Finding")) Thread.sleep(1000)
+            Thread.sleep(6000)
+            val guided = moves()
+            javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(area), "png", File(out.path + "-guide.png"))
+            val said = "controller=$plain lost=$lost after=$stolen guide=$guided “${panel.guide.status}” ${panel.guide.choices.map { it.first }}"
             javax.swing.SwingUtilities.invokeAndWait { state.closePanel() }
             Thread.sleep(2000)
             val back = Front.current() == behind
-            out.writeText("panel=$over back=$back front changed=${Front.current() != behind} $about")
+            out.writeText("panel=$over back=$back $said front changed=${Front.current() != behind} $about")
             game.destroy()
             exitProcess(0)
         }

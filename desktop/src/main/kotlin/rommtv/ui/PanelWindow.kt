@@ -27,12 +27,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,10 @@ class Panel(val rom: RommRom, val playing: Boolean, val screen: Front.Screen, va
     val guideArea: Rectangle
         get() = screen.real.let { Rectangle(it.x, it.y, it.width - (WIDTH * screen.scale).toInt(), it.height) }
 
+    /** The button that's selected, for the build's own test. */
+    @Volatile
+    var selected = ""
+
     companion object {
         const val WIDTH = 400
     }
@@ -86,7 +92,7 @@ fun PanelWindow(state: AppState, panel: Panel) {
                 if (panel.playing) javax.swing.SwingUtilities.invokeLater { if (state.panel === panel) GamePause.hold() }
             }
         }
-        PanelContent(state, panel)
+        androidx.compose.runtime.CompositionLocalProvider(LocalPanel provides panel) { PanelContent(state, panel) }
     }
 }
 
@@ -98,6 +104,14 @@ fun PanelContent(state: AppState, panel: Panel) {
     LaunchedEffect(guide.isShown, guide.choices.isEmpty()) {
         delay(150)
         runCatching { first.requestFocus() }
+    }
+    // Another window was in front for a while (the guide's, say): something has to be selected again
+    var inside by remember { mutableStateOf(false) }
+    val front = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(front) {
+        if (!front) return@LaunchedEffect
+        delay(80)
+        if (!inside) runCatching { first.requestFocus() }
     }
     // The right stick scrolls the guide
     LaunchedEffect(Unit) {
@@ -122,7 +136,7 @@ fun PanelContent(state: AppState, panel: Panel) {
         }
     }
     Column(
-        Modifier.fillMaxSize().background(Look.Ground).border(1.dp, Look.Line).onPreviewKeyEvent { e ->
+        Modifier.fillMaxSize().background(Look.Ground).border(1.dp, Look.Line).onFocusChanged { inside = it.hasFocus }.onPreviewKeyEvent { e ->
             val down = e.type == KeyEventType.KeyDown
             val way =
                 when (e.key) {
@@ -160,7 +174,7 @@ fun PanelContent(state: AppState, panel: Panel) {
             if (guide.status.isNotBlank()) Text(guide.status, color = Look.Lime, fontSize = 14.sp, lineHeight = 19.sp)
             if (choosing) {
                 guide.choices.forEachIndexed { i, (name, address) -> Wide(name, if (i == 0) Modifier.focusRequester(first) else Modifier) { guide.choose(address) } }
-                Wide("Keep the one I had") { guide.keep() }
+                Wide(if (guide.isGuide) "Keep the one I had" else "None of these") { guide.keep() }
             } else if (!guide.isShown) {
                 Wide("Open the guide") { guide.open(panel.guideArea) }
             } else {
@@ -235,5 +249,10 @@ private fun Part(title: String, gold: Boolean = false, content: @Composable Colu
         content()
     }
 
+private val LocalPanel = androidx.compose.runtime.staticCompositionLocalOf<Panel?> { null }
+
 @Composable
-private fun Wide(text: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = Look.Raised, onClick: () -> Unit) = Pill(text, modifier.fillMaxWidth(), color, onClick = onClick)
+private fun Wide(text: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = Look.Raised, onClick: () -> Unit) {
+    val panel = LocalPanel.current
+    Pill(text, modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) panel?.selected = text }, color, onClick = onClick)
+}

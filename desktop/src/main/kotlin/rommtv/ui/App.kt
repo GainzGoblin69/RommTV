@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +52,7 @@ import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSession
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import rommtv.Gamepad
 import rommtv.RaAccount
 import rommtv.Settings
@@ -60,6 +63,7 @@ import javax.imageio.ImageIO
 @Composable
 fun App(state: AppState) {
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     // The current tab's own button: always there, so there's always somewhere to go on from
     val tabButton = remember { FocusRequester() }
     var selected by remember { mutableStateOf(false) }
@@ -113,7 +117,10 @@ fun App(state: AppState) {
                 Sounds.navigated()
                 // Nothing selected, for whatever reason: start from the tab's button
                 if (!selected && state.signedIn && state.open == null && state.ra == null && state.conflict == null) runCatching { tabButton.requestFocus() }
-                if (!focus.moveFocus(direction) && direction == FocusDirection.Down) focus.moveFocus(FocusDirection.Next)
+                if (!focus.moveFocus(direction)) {
+                    if (direction == FocusDirection.Down) focus.moveFocus(FocusDirection.Next)
+                    if (direction == FocusDirection.Up) scope.launch { PageTop.go() }
+                }
             }
             true
         },
@@ -196,8 +203,25 @@ private fun TopBar(state: AppState, button: FocusRequester) {
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        Image(icon, null, Modifier.size(34.dp))
-        Text("RomM TV", color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        // Signed in to RetroAchievements it's yours, like on the phone
+        val account = RaAccount.current
+        if (account != null) {
+            Selectable(color = Color.Transparent, onClick = { state.openRa() }) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                    Badge(state, "${RaWeb.MEDIA}/UserPic/${account.username}.png", 34)
+                    Column {
+                        Text(account.username, color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+                        if (state.gayGuy) GayGuyTag()
+                    }
+                    if (state.invites > 0) {
+                        Text("${state.invites}", Modifier.clip(CircleShape).background(Gold.Bright).padding(horizontal = 8.dp, vertical = 2.dp), color = Gold.Ink, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        } else {
+            Image(icon, null, Modifier.size(34.dp))
+            Text("RomM TV", color = Look.Words, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        }
         Spacer(Modifier.width(14.dp))
         if (Gamepad.connected) PadButton("LB")
         for (tab in Tab.entries) {
@@ -220,20 +244,6 @@ private fun TopBar(state: AppState, button: FocusRequester) {
         )
         if (state.update != null && state.updating.isEmpty()) Pill("Update to build ${state.update}", color = Look.Green) { state.installUpdate() }
         PlayerStrip { state.players = true }
-        RaAccount.current?.let { account ->
-            Selectable(color = Color.Transparent, onClick = { state.openRa() }) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                    Badge(state, "${RaWeb.MEDIA}/UserPic/${account.username}.png", 30)
-                    Column {
-                        Text(account.username, color = Look.Words, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        if (state.gayGuy) GayGuyTag()
-                    }
-                    if (state.invites > 0) {
-                        Text("${state.invites}", Modifier.clip(CircleShape).background(Gold.Bright).padding(horizontal = 8.dp, vertical = 2.dp), color = Gold.Ink, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                    }
-                }
-            }
-        }
     }
 }
 

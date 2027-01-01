@@ -68,16 +68,17 @@ jobs:
           if ((Get-Content -Raw front.txt) -notmatch "during=false .*after=true") { throw "The window stayed deaf" }
 
       - name: Check that the panel opens over a game and gives it back
-        timeout-minutes: 3
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $exe = (Get-ChildItem build/compose/binaries/main/app -Recurse -Filter "RomM TV.exe")[0].FullName
           $p = Start-Process $exe -ArgumentList "--panel-test","$PWD\panel.txt" -PassThru
-          $null = $p.WaitForExit(90000)
+          $null = $p.WaitForExit(170000)
           Get-Content panel.txt
           Get-Content "$env:LOCALAPPDATA\RomM TV Data\log.txt" -Tail 20
           Copy-Item panel.txt.png build/pictures/9w-panel-real.png
-          if ((Get-Content -Raw panel.txt) -notmatch "panel=True back=True") { throw "The panel didn't work" }
+          Copy-Item panel.txt-guide.png build/pictures/9w-panel-guide.png -ErrorAction SilentlyContinue
+          if ((Get-Content -Raw panel.txt) -notmatch "panel=True back=True controller=True lost=True after=True guide=True") { throw "The panel didn't work" }
 
       - name: Check that updating keeps your data
         timeout-minutes: 8

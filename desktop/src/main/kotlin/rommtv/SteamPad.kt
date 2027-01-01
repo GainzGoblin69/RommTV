@@ -6,7 +6,7 @@ import timber.log.Timber
 import java.io.File
 
 /**
- * The Steam Controller and Switch controllers, without Steam or a driver: see pad/xinput.c. The same files go beside
+ * The Steam Controller, Switch and PlayStation controllers, without Steam or a driver: see pad/xinput.c. The same files go beside
  * RetroArch, and only while such a controller is in use, so every other one works exactly as it did.
  */
 object SteamPad {
