@@ -39,6 +39,45 @@ data class Pad(
     val on: Boolean = true,
 )
 
+/**
+ * Some programs (Steam, for one) make a second, virtual controller that copies a real one. Two that press the same
+ * buttons at the same moment, every time, are one controller.
+ */
+class Twins {
+    private class Press(val at: Long, val source: String, val buttons: Int)
+
+    private val last = mutableMapOf<String, Int>()
+    private val presses = mutableListOf<Press>()
+    private var judged = 0L
+    private val runs = mutableMapOf<Set<String>, Int>()
+
+    /** What's pressed at [now], for every controller there is. */
+    fun see(now: Long, buttons: Map<String, Int>) {
+        last.keys.retainAll(buttons.keys)
+        runs.keys.removeAll { pair -> !buttons.keys.containsAll(pair) }
+        for ((source, held) in buttons) {
+            val fresh = held and (last.put(source, held) ?: held).inv()
+            if (fresh != 0) presses += Press(now, source, fresh)
+        }
+        // Judged a little later, as the copy may be the slower one
+        for (p in presses.filter { it.at > judged && it.at <= now - WINDOW }) {
+            for (other in buttons.keys - p.source) {
+                val same = presses.any { it.source == other && it.buttons == p.buttons && kotlin.math.abs(it.at - p.at) <= WINDOW }
+                runs.merge(setOf(p.source, other), if (same) 1 else 0) { was, one -> if (one == 0) 0 else was + 1 }
+            }
+        }
+        judged = maxOf(judged, now - WINDOW)
+        presses.removeAll { it.at < now - 3 * WINDOW }
+    }
+
+    /** Three presses in a row, seen from both sides. */
+    fun same(a: String, b: String) = (runs[setOf(a, b)] ?: 0) >= 6
+
+    private companion object {
+        const val WINDOW = 80L
+    }
+}
+
 /** Who's player 1, 2, 3 and 4: your own order, the same in every emulator. */
 object Players {
     /** Every connected controller, player 1 first, with the ones you switched off in between. */
@@ -60,10 +99,26 @@ object Players {
     private var off = saved("players:off").toSet()
     private var found = emptyList<Pad>()
 
+    /** Copies of other controllers, which don't count. */
+    private var copies = emptyList<Pad>()
+    val twins = Twins()
+
+    /** Steam's own virtual controller says so. */
+    private fun isSteams(p: Pad) = p.source.startsWith("X") && p.vendor == 0x28DE
+
     /** What's connected now, in Windows' order. */
     fun update(now: List<Pad>) {
         if (still) return
-        found = now
+        val kept = mutableListOf<Pad>()
+        val others = mutableListOf<Pad>()
+        // Steam's last, so that it's the one that goes
+        for (p in now.sortedBy { isSteams(it) }) if (kept.isNotEmpty() && isSteams(p) && kept.any { !isSteams(it) } || kept.any { twins.same(it.source, p.source) }) others += p else kept += p
+        val before = (found.map { it.source to it.key }) to copies.map { it.source }
+        found = kept
+        copies = others
+        if (before != (found.map { it.source to it.key }) to copies.map { it.source }) {
+            Timber.i("Controllers: ${found.map { "${it.source} ${it.name} ${"%04x".format(it.vendor)}" }}, copies: ${copies.map { "${it.source} ${"%04x".format(it.vendor)}" }}")
+        }
         show()
     }
 
@@ -101,10 +156,10 @@ object Players {
     }
 
     /** The order, the way pad/xinput.c reads it. */
-    val asText get() = (playing.map { it.source } + pads.filter { !it.on }.map { "-" + it.source }).joinToString(",")
+    val asText get() = (playing.map { it.source } + (pads.filter { !it.on } + copies).map { "-" + it.source }).joinToString(",")
 
     /** Whether games need the files in the pad folder to follow it. One Xbox controller works without. */
-    val needed get() = pads.size > 1 || pads.any { it.source.startsWith("S") || !it.on }
+    val needed get() = pads.size > 1 || copies.isNotEmpty() || pads.any { it.source.startsWith("S") || !it.on }
 
     /** What a game started with those files has to know. */
     fun tell(environment: MutableMap<String, String>) {
@@ -117,7 +172,7 @@ object Players {
     /** For the Switch add-on, which finds controllers itself: what kind each player's is. */
     val asKinds
         get() =
-            pads.joinToString(",") { p ->
+            (pads + copies.map { it.copy(on = false) }).joinToString(",") { p ->
                 (if (p.on) "" else "-") +
                     when (p.kind) {
                         PadKind.JOYCONS -> "pair"
@@ -220,6 +275,7 @@ object Players {
     /** Only the automatic tests use this. */
     fun pretend(vararg some: Pad) {
         still = some.isNotEmpty()
+        copies = emptyList()
         pads = some.toList()
     }
 }

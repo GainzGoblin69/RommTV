@@ -128,9 +128,11 @@ object Gamepad {
                 val read = System.currentTimeMillis()
                 val pads = mutableListOf<Pad>()
                 val real = mutableListOf<Players.Real>()
+                val buttons = mutableMapOf<String, Int>()
 
-                fun take(): Boolean {
+                fun take(source: String): Boolean {
                     found = true
+                    buttons[source] = state.getShort(4).toInt() and 0xFFFF
                     if (key == 0) key = key(state)
                     leaving = leaving || state.getShort(4).toInt() and 0x30 == 0x30
                     look(state)
@@ -143,7 +145,7 @@ object Gamepad {
                         val vendor = own.getShort(at + 4L).toInt() and 0xFFFF
                         val kind = Players.kind(vendor, own.getShort(at + 6L).toInt() and 0xFFFF)
                         val id = "S%08x".format(own.getInt(at.toLong()))
-                        pads += Pad(id, id, kind, vendor = vendor, pressed = take())
+                        pads += Pad(id, id, kind, vendor = vendor, pressed = take(id))
                     }
                 }
                 for (i in 0..3) {
@@ -155,7 +157,7 @@ object Gamepad {
                         else input.XInputGetState(i, state) == 0
                     here[i] = there
                     if (!there) continue
-                    real += Players.Real(i, makes[i].getShort(0).toInt() and 0xFFFF, makes[i].getShort(2).toInt() and 0xFFFF, take())
+                    real += Players.Real(i, makes[i].getShort(0).toInt() and 0xFFFF, makes[i].getShort(2).toInt() and 0xFFFF, take("X$i"))
                 }
                 if (read >= lookAgain) {
                     lookAgain = read + 1200
@@ -163,6 +165,7 @@ object Gamepad {
                     slimIsSony = slim.isNotEmpty() && JoyCons.mode.startsWith("PS")
                 }
                 if (read >= idsAgain) idsAgain = read + 6000
+                if (!playing) Players.twins.see(read, buttons)
                 if (!playing) Players.update(if (slimIsSony) Players.fromSlim(pads, slim) + Players.fromWindows(real, emptyList()) else pads + Players.fromWindows(real, slim))
                 if (playing && runCatching { fromGame(state) }.getOrDefault(false)) {
                     found = true

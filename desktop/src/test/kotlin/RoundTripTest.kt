@@ -368,6 +368,53 @@ class RoundTripTest {
         }
     }
 
+    /** Steam's copy of a controller, or anyone else's, isn't another player. */
+    @Test
+    fun copiesAreNoPlayers() {
+        Dirs.base = Files.createTempDirectory("romm twins").toFile()
+        var now = 1000L
+
+        fun press(first: Int, second: Int, later: Int) {
+            for (ms in 0..320 step 16) {
+                now += 16
+                Players.twins.see(now, mapOf("X0" to if (ms < 160) first else 0, "X1" to if (ms in later until 160 + later) second else 0))
+            }
+        }
+        val two = Players.fromWindows(listOf(Players.Real(0, 0x045E, 0x028E, false), Players.Real(1, 0x045E, 0x028E, false)), emptyList())
+
+        fun count(): Int {
+            Players.update(two)
+            return Players.pads.size
+        }
+        try {
+            Players.pretend()
+            press(0, 0, 0)
+            assertEquals(2, count())
+            repeat(5) { press(0x1000, 0, 0) }
+            press(0x1000, 0x1000, 16)
+            press(0x1000, 0x2000, 16)
+            assertEquals(2, count(), "Two people")
+            press(0x1, 0x1, 32)
+            press(0x1000, 0x1000, 16)
+            press(0x2, 0x2, 0)
+            press(0x2, 0x2, 48)
+            assertEquals(1, count(), "One controller and its copy")
+            assertEquals("X0,-X1", Players.asText)
+            assertTrue(Players.needed)
+            press(0, 0x1000, 0)
+            press(0, 0, 0)
+            assertEquals(2, count(), "Not a copy after all")
+            val steams = Players.fromWindows(listOf(Players.Real(0, 0x28DE, 0x11FF, false), Players.Real(1, 0x045E, 0x028E, false)), emptyList())
+            Players.update(steams)
+            assertEquals("X1,-X0", Players.asText, "Steam's own is known at once")
+            Players.update(steams.take(1))
+            assertEquals("X0", Players.asText, "But it's fine on its own")
+        } finally {
+            Players.pretend()
+            Players.update(emptyList())
+        }
+    }
+
     @Test
     fun knowsControllers() {
         Dirs.base = Files.createTempDirectory("romm pads").toFile()

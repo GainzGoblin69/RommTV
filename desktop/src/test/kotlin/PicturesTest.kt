@@ -407,6 +407,7 @@ class PicturesTest {
         )
         rommtv.Players.pretend(*some.toTypedArray())
         picture("9x-players") { players = true }
+        RaAccount.set(RaAccount.Account("Tester", "t", webKey = "web-key"))
         picture("9x-players-bar") { tab = Tab.HOME }
         rommtv.Players.pretend(*rommtv.PadKind.entries.mapIndexed { i, k -> rommtv.Pad("$i", "S$i", k) }.toTypedArray())
         picture("9y-all-pads") { players = true }
