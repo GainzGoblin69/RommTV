@@ -406,6 +406,7 @@ class RoundTripTest {
             Players.twins.see(now, emptyMap())
             assertEquals(1, count(), "Known from the start the next time")
             assertEquals("X0,-X1", Players.asText)
+            press(0, 0, 0)
             press(0, 0x1000, 0)
             press(0, 0x2000, 0)
             press(0, 0, 0)
