@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.loadSvgPainter
 import com.swordfish.lemuroid.lib.romm.RommClient
 import okhttp3.Request
+import com.swordfish.lemuroid.app.tv.romm.Holiday
+import com.swordfish.lemuroid.app.tv.romm.Holidays
 import rommtv.ui.Svg
 import kotlin.test.assertTrue
 import androidx.compose.runtime.Composable
@@ -116,6 +118,7 @@ class PicturesTest {
     @Test
     fun controllerReachesEverything() {
         Dirs.base = java.nio.file.Files.createTempDirectory("romm keys").toFile()
+        rommtv.Settings.holidays = false
         val session = RommSession().apply { signIn("http://127.0.0.1:9", "x", "pc") }
         val slugs = Consoles.all.map { it.slugs.first() }
         val roms = (0 until 60).map { i -> slugs[i % slugs.size].let { p -> RommRom(i, 1, p, p, "Game $i", "$i.zip", 1_000L, null, null, emptyList()) } }
@@ -318,7 +321,13 @@ class PicturesTest {
                 File("build/pictures/$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
         }
+        rommtv.Settings.holidays = false
         picture("1-signin") { signedIn = false }
+        for (holiday in Holiday.entries) {
+            Holidays.preview = holiday
+            picture("h${holiday.ordinal + 1}-${holiday.name.lowercase()}") { if (holiday.ordinal % 2 == 1) tab = Tab.PLATFORMS }
+        }
+        Holidays.preview = null
         picture("2-home", pad = true) { update = 99 }
         picture("3-platforms") { tab = Tab.PLATFORMS }
         picture("4-console") { console = Consoles.all[4] }

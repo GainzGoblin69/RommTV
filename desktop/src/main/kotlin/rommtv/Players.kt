@@ -50,11 +50,12 @@ class Twins {
     private val presses = mutableListOf<Press>()
     private var judged = 0L
     private val runs = mutableMapOf<Set<String>, Int>()
+    private val alone = mutableMapOf<Set<String>, Int>()
 
     /** What's pressed at [now], for every controller there is. */
     fun see(now: Long, buttons: Map<String, Int>) {
         last.keys.retainAll(buttons.keys)
-        runs.keys.removeAll { pair -> !buttons.keys.containsAll(pair) }
+        for (seen in listOf(runs, alone)) seen.keys.removeAll { pair -> !buttons.keys.containsAll(pair) }
         for ((source, held) in buttons) {
             val fresh = held and (last.put(source, held) ?: held).inv()
             if (fresh != 0) presses += Press(now, source, fresh)
@@ -64,6 +65,7 @@ class Twins {
             for (other in buttons.keys - p.source) {
                 val same = presses.any { it.source == other && it.buttons == p.buttons && kotlin.math.abs(it.at - p.at) <= WINDOW }
                 runs.merge(setOf(p.source, other), if (same) 1 else 0) { was, one -> if (one == 0) 0 else was + 1 }
+                alone.merge(setOf(p.source, other), if (same) 0 else 1) { was, one -> if (one == 0) 0 else was + 1 }
             }
         }
         judged = maxOf(judged, now - WINDOW)
@@ -72,6 +74,9 @@ class Twins {
 
     /** Three presses in a row, seen from both sides. */
     fun same(a: String, b: String) = (runs[setOf(a, b)] ?: 0) >= 6
+
+    /** Two presses in a row that only one of them had. */
+    fun different(a: String, b: String) = (alone[setOf(a, b)] ?: 0) >= 2
 
     private companion object {
         const val WINDOW = 80L
@@ -103,6 +108,21 @@ object Players {
     private var copies = emptyList<Pad>()
     val twins = Twins()
 
+    /** Makes of controllers that turned out to come with a copy, so that it's known from the start next time. */
+    private var known = saved("players:copies").toSet()
+
+    private fun isCopy(p: Pad, of: Pad, taken: MutableSet<String>): Boolean {
+        val makes = listOf(p, of).map { it.key.substringBefore('#') }.sorted().joinToString("|")
+        val same = twins.same(p.source, of.source)
+        val different = twins.different(p.source, of.source)
+        if (same && makes !in known || different && makes in known) {
+            known = if (same) known + makes else known - makes
+            Settings.setText("players:copies", known.joinToString("\n"))
+        }
+        // From memory it's one copy each: a third one may be someone else's
+        return (same || makes in known && !different && of.source !in taken).also { if (it) taken += of.source }
+    }
+
     /** Steam's own virtual controller says so. */
     private fun isSteams(p: Pad) = p.source.startsWith("X") && p.vendor == 0x28DE
 
@@ -111,8 +131,9 @@ object Players {
         if (still) return
         val kept = mutableListOf<Pad>()
         val others = mutableListOf<Pad>()
+        val taken = mutableSetOf<String>()
         // Steam's last, so that it's the one that goes
-        for (p in now.sortedBy { isSteams(it) }) if (kept.isNotEmpty() && isSteams(p) && kept.any { !isSteams(it) } || kept.any { twins.same(it.source, p.source) }) others += p else kept += p
+        for (p in now.sortedBy { isSteams(it) }) if (kept.isNotEmpty() && isSteams(p) && kept.any { !isSteams(it) } || kept.any { isCopy(p, it, taken) }) others += p else kept += p
         val before = (found.map { it.source to it.key }) to copies.map { it.source }
         found = kept
         copies = others

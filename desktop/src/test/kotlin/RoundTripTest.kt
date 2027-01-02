@@ -4,6 +4,8 @@ import com.swordfish.lemuroid.lib.romm.RommExtras
 import com.swordfish.lemuroid.lib.romm.RommSession
 import com.swordfish.lemuroid.lib.romm.RommTokenPoll
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import com.swordfish.lemuroid.app.tv.romm.Holiday
+import com.swordfish.lemuroid.app.tv.romm.Holidays
 import rommtv.Activity
 import rommtv.Consoles
 import rommtv.Dirs
@@ -401,9 +403,15 @@ class RoundTripTest {
             assertEquals(1, count(), "One controller and its copy")
             assertEquals("X0,-X1", Players.asText)
             assertTrue(Players.needed)
+            Players.twins.see(now, emptyMap())
+            assertEquals(1, count(), "Known from the start the next time")
+            assertEquals("X0,-X1", Players.asText)
             press(0, 0x1000, 0)
+            press(0, 0x2000, 0)
             press(0, 0, 0)
             assertEquals(2, count(), "Not a copy after all")
+            Players.twins.see(now, emptyMap())
+            assertEquals(2, count(), "And that's remembered too")
             val steams = Players.fromWindows(listOf(Players.Real(0, 0x28DE, 0x11FF, false), Players.Real(1, 0x045E, 0x028E, false)), emptyList())
             Players.update(steams)
             assertEquals("X1,-X0", Players.asText, "Steam's own is known at once")
@@ -413,6 +421,18 @@ class RoundTripTest {
             Players.pretend()
             Players.update(emptyList())
         }
+    }
+
+    @Test
+    fun knowsHolidays() {
+        fun on(year: Int, month: Int, day: Int) = Holidays.on(year, month, day)
+        assertEquals(Holiday.NEW_YEAR, on(2027, 1, 1))
+        assertEquals(null, on(2027, 1, 2))
+        assertEquals(listOf(Holiday.EASTER, Holiday.EASTER, Holiday.EASTER), listOf(on(2026, 4, 5), on(2027, 3, 28), on(2028, 4, 16)))
+        assertEquals(listOf(Holiday.THANKSGIVING, Holiday.THANKSGIVING, Holiday.THANKSGIVING), listOf(on(2026, 11, 26), on(2027, 11, 25), on(2028, 11, 23)))
+        assertEquals(Holiday.HALLOWEEN, on(2027, 10, 31))
+        assertEquals(Holiday.CHRISTMAS, on(2027, 12, 25))
+        assertEquals(null, on(2027, 12, 5))
     }
 
     @Test

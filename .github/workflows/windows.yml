@@ -7,6 +7,7 @@ on:
       - "desktop/**"
       - ".github/workflows/windows.yml"
       - "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/romm/*.kt"
+      - "lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/romm/HolidayArt.kt"
   workflow_dispatch:
 
 permissions:

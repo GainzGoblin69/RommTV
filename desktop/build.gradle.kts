@@ -19,6 +19,7 @@ sourceSets {
 
 val copyShared by tasks.registering(Sync::class) {
     from(shared) { include("com/swordfish/lemuroid/lib/romm/RommClient.kt", "com/swordfish/lemuroid/lib/romm/RommDisc.kt", "com/swordfish/lemuroid/lib/romm/RommExtras.kt", "com/swordfish/lemuroid/lib/romm/RommStates.kt", "com/swordfish/lemuroid/lib/romm/RaWeb.kt", "com/swordfish/lemuroid/lib/romm/Contracts.kt", "com/swordfish/lemuroid/lib/romm/ContractNews.kt", "com/swordfish/lemuroid/lib/romm/GuideFinder.kt") }
+    from("../lemuroid-app/src/main/java") { include("com/swordfish/lemuroid/app/tv/romm/HolidayArt.kt") }
     into(layout.buildDirectory.dir("shared"))
 }
 

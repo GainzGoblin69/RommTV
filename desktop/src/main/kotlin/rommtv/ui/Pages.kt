@@ -49,6 +49,7 @@ import com.swordfish.lemuroid.lib.romm.RommRom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.swordfish.lemuroid.app.tv.romm.Holidays
 import rommtv.Console
 import rommtv.Consoles
 import rommtv.Dirs
@@ -354,6 +355,8 @@ fun SettingsPage(state: AppState) {
             Setting("Full screen", if (Settings.fullScreen) "On" else "Off", "Also the F11 key.") { Settings.fullScreen = !Settings.fullScreen },
             Setting("Menu music", if (!MenuMusic.isSet) "Not set up" else if (MenuMusic.on) MenuMusic.playing ?: "On" else "Off", "Shuffles a music folder on your server while you're in the menus.") { state.music = true },
             Setting("Menu sounds", if (Settings.menuSounds) "On" else "Off", "Clicks when you use the keyboard or a controller.") { Settings.menuSounds = !Settings.menuSounds },
+            Setting("Holiday backgrounds", if (Settings.holidays) "On" else "Off", "Snow at Christmas, fireworks at New Year, ghosts at Halloween and more, softly behind the menus.") { Settings.holidays = !Settings.holidays },
+            Setting("Preview a holiday", Holidays.preview?.label ?: "Off", "Shows one now, until you close the app. Press again for the next one.") { Holidays.nextPreview() },
             Setting(
                 "Players",
                 Players.playing.let { p -> if (p.isEmpty()) "No controllers" else p.take(4).withIndex().joinToString(", ") { (i, pad) -> "P${i + 1} ${pad.name}" } },

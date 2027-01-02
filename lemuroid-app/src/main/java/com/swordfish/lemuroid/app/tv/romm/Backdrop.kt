@@ -1,5 +1,6 @@
 package com.swordfish.lemuroid.app.tv.romm
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.os.Build
 import androidx.compose.animation.Crossfade
@@ -19,13 +20,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.romm.RommClient
 import com.swordfish.lemuroid.lib.romm.RommSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -97,6 +102,41 @@ fun ScreenshotBackdrop(
                 Brush.horizontalGradient(0f to background.copy(alpha = 0.7f), 0.5f to Color.Transparent, 1f to background.copy(alpha = 0.3f)),
             ),
         )
+        HolidayLayer()
+    }
+}
+
+/** See [HolidayBackground]. It stands still while the app isn't in front, or when Android's animations are off. */
+@Composable
+private fun HolidayLayer() {
+    val context = LocalContext.current
+    remember { HolidaySetting.load(context) }
+    val owner = LocalLifecycleOwner.current
+    var moving by remember { mutableStateOf(false) }
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                moving = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
+                awaitCancellation()
+            } finally {
+                moving = false
+            }
+        }
+    }
+    HolidayBackground(moving)
+}
+
+object HolidaySetting {
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("holidays", Context.MODE_PRIVATE)
+
+    fun load(context: Context): Boolean = prefs(context).getBoolean("on", true).also { Holidays.on = it }
+
+    fun set(
+        context: Context,
+        on: Boolean,
+    ) {
+        prefs(context).edit().putBoolean("on", on).apply()
+        Holidays.on = on
     }
 }
 

@@ -1,5 +1,6 @@
 package rommtv
 
+import com.swordfish.lemuroid.app.tv.romm.Holidays
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,17 @@ object Settings {
     private var sounds by mutableStateOf(json.optBoolean("sounds", true))
     private var goOn by mutableStateOf(json.optBoolean("continue", true))
     private var full by mutableStateOf(json.optBoolean("fullscreen", false))
+
+    var holidays: Boolean
+        get() = Holidays.on
+        set(value) {
+            Holidays.on = value
+            save("holidays", value)
+        }
+
+    init {
+        Holidays.on = json.optBoolean("holidays", true)
+    }
 
     var menuSounds: Boolean
         get() = sounds

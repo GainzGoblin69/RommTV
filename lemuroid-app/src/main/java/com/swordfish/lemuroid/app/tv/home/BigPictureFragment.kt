@@ -1395,6 +1395,18 @@ class BigPictureFragment : Fragment() {
                     UiSounds.setEnabled(context, menuSounds)
                 },
                 SettingItem(
+                    "Holiday backgrounds",
+                    if (com.swordfish.lemuroid.app.tv.romm.Holidays.on) "On" else "Off",
+                    "Snow at Christmas, fireworks at New Year, ghosts at Halloween and more, softly behind the menus. Press to switch on or off.",
+                ) {
+                    com.swordfish.lemuroid.app.tv.romm.HolidaySetting.set(context, !com.swordfish.lemuroid.app.tv.romm.Holidays.on)
+                },
+                SettingItem(
+                    "Preview a holiday",
+                    com.swordfish.lemuroid.app.tv.romm.Holidays.preview?.label ?: "Off",
+                    "Shows a holiday's background now, until you close the app. Press again for the next one.",
+                ) { com.swordfish.lemuroid.app.tv.romm.Holidays.nextPreview() },
+                SettingItem(
                     "Add-ons",
                     if (resumeCount >= 0 && com.swordfish.lemuroid.app.tv.romm.SwitchAddon.isInstalled(context)) "Nintendo Switch installed" else "None installed",
                     "Separate apps RomM TV installs to run some consoles. See what's installed, or uninstall it.",

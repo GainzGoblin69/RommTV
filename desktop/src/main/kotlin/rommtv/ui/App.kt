@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.swordfish.lemuroid.lib.romm.RaWeb
 import com.swordfish.lemuroid.lib.romm.RommRom
 import com.swordfish.lemuroid.lib.romm.RommSession
+import com.swordfish.lemuroid.app.tv.romm.HolidayBackground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import rommtv.Gamepad
@@ -190,6 +192,8 @@ fun SoftPicture(session: RommSession, urls: List<String>) {
             if (now.isNotEmpty()) Picture(session, now, Modifier.fillMaxSize().blur(28.dp), alpha = 0.5f)
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Look.Ground.copy(alpha = 0.55f), Look.Ground.copy(alpha = 0.92f)))))
+        // Nothing moves while a game or another window is in front
+        HolidayBackground(moving = LocalWindowInfo.current.isWindowFocused)
     }
 }
 
